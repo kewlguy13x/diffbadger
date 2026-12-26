@@ -1,0 +1,17 @@
+# Only build inputs. Tests, docs and runtime data stay out of the image.
+**
+!LICENSE
+!NOTICE
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/frontend/**
+!src/release/browser.ts
+!src/release/commit.ts
+!src/release/abstract-logging-2.0.1.LICENSE
+!src/server/**
+!src/shared/**
+# The commit a development build names. Only the build stage sees these.
+!.git/HEAD
+!.git/packed-refs
+!.git/refs/heads/**

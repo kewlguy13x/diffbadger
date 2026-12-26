@@ -1,0 +1,80 @@
+# Example .diffbadger.yml: DiffBadger review settings kept in the repository.
+#
+# Copy this file to the root of a repository's default branch as
+# .diffbadger.yml, then change what that repository needs and delete the
+# rest. Every value below is the default, so a setting you delete behaves
+# exactly as written here. While the file is valid, these settings are locked
+# in DiffBadger; a file with a mistake (a typo in a name, a value out of
+# range) falls back to the settings saved in DiffBadger and shows a warning.
+#
+# Not set here: the on/off switch, API key, model and instruction file paths.
+# Those stay in DiffBadger.
+
+# ---- Triggers: when a pull request gets reviewed ----
+
+# Draft pull requests: "wait" until marked ready, or "review" them too.
+drafts: wait
+
+# Review only pull requests with this label. Empty reviews every one. Set it on
+# a public repository, where anyone's pull request would spend your API key.
+optInLabel: ""
+
+# GitHub login without @. Review this person's pull requests automatically.
+# Everyone else needs this person to apply optInLabel, even for a requested
+# review. Leave empty to accept the label from anyone who can apply it.
+githubReviewApprover: ""
+
+# Target branches to review, such as main or release/*. Empty means all.
+branches: []
+
+# Review again when commits are pushed, after waiting settleMinutes (0 to
+# 120) for more pushes. "incremental" reviews new commits and related files. "full"
+# reviews the whole pull request.
+rereviewOnPush: true
+rereviewScope: incremental
+settleMinutes: 5
+
+# After a force push, review the whole pull request again. Off skips it.
+fullOnForcePush: true
+
+# Allow @diffbadger comment commands (review, full review, pause, resume, dismiss, reopen)
+# from people with write access.
+commands: true
+
+# ---- Skipping: what is left out ----
+
+# Files never sent to the model: globs from the repository root. List only
+# lockfiles and generated or vendored code this repository has, for example:
+#   ignorePaths:
+#     - package-lock.json
+#     - "src/generated/**" # protobuf output
+ignorePaths: []
+
+# Skip pull requests opened by these accounts. Add only dependency bots the
+# repository is set up for, such as dependabot[bot] or renovate[bot].
+skipBots: false
+bots: []
+
+# Pull requests with more changed lines than maxLines get only a summary
+# ("summary") or no review ("skip").
+largePr:
+  enabled: true
+  maxLines: 2000
+  action: summary
+
+# Skip pull requests with this label. Empty turns it off.
+skipLabel: ""
+
+# ---- Comments: what gets posted ----
+
+# "summary", "inline" (comments on the changed lines) or "both".
+commentMode: both
+
+# Inline comments per review (0 to 50). Findings past this go in the summary.
+maxComments: 5
+
+# Lowest severity posted: low, medium, high or critical.
+minSeverity: medium
+
+# Add ready-to-apply code suggestions when the fix is clear.
+suggestFixes: false

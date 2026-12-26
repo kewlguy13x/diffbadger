@@ -1,0 +1,22 @@
+# DiffBadger review settings for DiffBadger itself, read from the default
+# branch (main). A setting left out uses the recommended default; see
+# diffbadger.example.yml for every setting. While this file is
+# valid, these settings are locked in the DiffBadger console.
+
+# Review my pull requests automatically. Others need me to add "review".
+optInLabel: review
+githubReviewApprover: kewlguy13x
+
+# Review sooner after a push than the five-minute default.
+settleMinutes: 1
+
+# Skipping
+ignorePaths:
+  - package-lock.json
+  - dist/**
+  - build/**
+  - coverage/**
+  - volatile/**
+  - "**/generated/**"
+  - "*.min.js"
+  - "*.snap"

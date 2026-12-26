@@ -1,0 +1,25 @@
+# DiffBadger in one container, with its database and secret key on a volume.
+# Every setting is optional and comes from .env or the shell; .env.example
+# describes each one.
+services:
+  app:
+    build: .
+    environment:
+      DIFFBADGER_PUBLIC_URL: ${DIFFBADGER_PUBLIC_URL:-}
+      DIFFBADGER_WEBHOOKS: ${DIFFBADGER_WEBHOOKS:-on}
+      DIFFBADGER_POLL_SECONDS: ${DIFFBADGER_POLL_SECONDS:-}
+      DIFFBADGER_SECRET_KEY: ${DIFFBADGER_SECRET_KEY:-}
+      DIFFBADGER_TRUSTED_PROXY: ${DIFFBADGER_TRUSTED_PROXY:-}
+      DIFFBADGER_PRICES_URL: ${DIFFBADGER_PRICES_URL:-}
+      DIFFBADGER_UPDATES_URL: ${DIFFBADGER_UPDATES_URL:-}
+    ports:
+      - "${DIFFBADGER_BIND:-127.0.0.1}:${DIFFBADGER_PORT:-3000}:3000"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+volumes:
+  data:

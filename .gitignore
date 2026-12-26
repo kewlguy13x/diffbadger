@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+volatile/
+coverage/
+*.log
+*.tsbuildinfo
+test-results/
+playwright-report/
+*.pem
+*.key

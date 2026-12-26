@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement to DiffBadger.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use fictional examples. Leave out credentials, private code, and identifying repository details.
+        For a suspected vulnerability, [report it privately](https://github.com/kewlguy13x/diffbadger/security/policy).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe where you get stuck. Mention GitHub or Azure DevOps if the host matters.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would you like DiffBadger to do?
+      description: A short example of the result you want is helpful.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What workarounds have you tried?

@@ -1,0 +1,49 @@
+name: Bug report
+description: Report unexpected behavior in DiffBadger.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Remove credentials, private code, and identifying repository details from logs and screenshots.
+        For a suspected vulnerability, [report it privately](https://github.com/kewlguy13x/diffbadger/security/policy).
+  - type: input
+    id: version
+    attributes:
+      label: DiffBadger version or commit
+      description: Look in the console sidebar. If you cannot open the console, enter the tag or commit you installed, if known.
+  - type: dropdown
+    id: host
+    attributes:
+      label: Code host
+      multiple: true
+      options:
+        - GitHub
+        - Azure DevOps
+  - type: dropdown
+    id: trigger
+    attributes:
+      label: How does DiffBadger receive changes?
+      options:
+        - Polling
+        - Webhooks
+        - Unsure or unrelated
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include any settings needed to reproduce the problem, such as Shadow mode or an opt-in label.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include any relevant error message or status from Activity, with sensitive details removed.
+    validations:
+      required: true

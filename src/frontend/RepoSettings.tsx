@@ -816,7 +816,7 @@ function ReviewControls({
   const notes = feedback.filter((f) => f.repoId === repo.id);
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <section className="card stack">
+    <section className="card">
       <h2>Review controls</h2>
       <SwitchRow
         title="Shadow mode"
@@ -840,8 +840,9 @@ function ReviewControls({
         on={!!options.diagram}
         onChange={(diagram) => update({ diagram })}
       />
-      <details>
+      <details className="prompt-preview">
         <summary>
+          <ChevronRight />
           Repository conventions · {notes.length} feedback entries
         </summary>
         <p className="small dim">

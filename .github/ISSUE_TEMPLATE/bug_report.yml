@@ -1,11 +1,15 @@
 name: Bug report
 description: Report unexpected behavior in DiffBadger.
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        This issue will be public. Remove credentials, private code, and identifying repository details from logs and screenshots.
         For a suspected vulnerability, [report it privately](https://github.com/kewlguy13x/diffbadger/security/policy).
+
+        Search [issues](https://github.com/kewlguy13x/diffbadger/issues?q=is%3Aissue) and [pull requests](https://github.com/kewlguy13x/diffbadger/pulls?q=is%3Apr) first. If you find the same bug, add your findings there.
+
+        This issue will be public. Remove credentials, private code, and identifying repository details from logs and screenshots.
   - type: input
     id: version
     attributes:

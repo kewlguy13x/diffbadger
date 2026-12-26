@@ -1,10 +1,14 @@
 name: Feature request
 description: Suggest a new feature, integration, or improvement to DiffBadger.
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
         Ideas are welcome, even if you're still figuring out the details. If you'd like to build this, mention it so we can discuss the approach.
+
+        Search [issues](https://github.com/kewlguy13x/diffbadger/issues?q=is%3Aissue) and [pull requests](https://github.com/kewlguy13x/diffbadger/pulls?q=is%3Apr) first. If you find the same idea, share your use case there.
+
         Use fictional examples. Leave out credentials, private code, and identifying repository details.
         For a suspected vulnerability, [report it privately](https://github.com/kewlguy13x/diffbadger/security/policy).
   - type: textarea

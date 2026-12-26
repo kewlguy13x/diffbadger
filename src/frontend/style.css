@@ -1848,6 +1848,9 @@ button.small-button {
   border: 1px solid var(--line-strong);
   border-radius: var(--ui-radius);
 }
+.switch-row + .prompt-preview {
+  margin-top: 16px;
+}
 .prompt-preview summary {
   display: inline-flex;
   align-items: center;

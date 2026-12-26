@@ -1,12 +1,16 @@
 <!-- For vulnerabilities, please use https://github.com/kewlguy13x/diffbadger/security/policy instead of a public pull request. -->
 
-## What changed and why?
+## Problem or feature
 
-<!-- Describe the problem, the change, and any related issue. -->
+<!-- What should someone be able to do? Link any related issue. For larger changes, include the issue where we agreed on the approach. -->
 
-## How did you verify it?
+## Approach
 
-<!-- List the checks you ran and their results. Mention any checks you skipped and why. -->
+<!-- What changed and why? Mention which hosts or parts of DiffBadger this affects. Keep unrelated changes separate. -->
+
+## Verification
+
+<!-- What did you try, what did you expect, and what did you observe? Include relevant test results and anything you couldn't verify. -->
 
 ## Before requesting review
 

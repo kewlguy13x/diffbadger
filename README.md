@@ -222,7 +222,7 @@ DiffBadger uses TypeScript, Node.js 22, Fastify, SQLite, React 19, and Vite. Doc
 
 ## Contributing
 
-Documentation fixes, bug reports, and code changes are welcome. See the [contributing guide](CONTRIBUTING.md) for how to open an issue, run the checks, and submit a pull request. Please [report vulnerabilities privately](SECURITY.md).
+New features, integrations, bug fixes, performance improvements, and documentation contributions are welcome. Have an idea? [Suggest a feature](https://github.com/kewlguy13x/diffbadger/issues/new?template=feature_request.yml) or see the [contributing guide](CONTRIBUTING.md) to get started. Please [report vulnerabilities privately](SECURITY.md).
 
 ## License
 

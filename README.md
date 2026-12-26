@@ -222,25 +222,7 @@ DiffBadger uses TypeScript, Node.js 22, Fastify, SQLite, React 19, and Vite. Doc
 
 ## Contributing
 
-Documentation fixes, bug reports, and code changes are welcome. For security issues, [report the vulnerability privately](SECURITY.md). For other bugs, include steps to reproduce the problem, what you expected, and what happened. Remove credentials and private code from examples.
-
-1. Branch from `main`. For code changes, use Node.js 22.18 or later and run `npm ci`.
-2. Put product code in `src/`, tests in `tests/`, and local runtime data in `volatile/`. Node runs TypeScript directly. Include `.ts` on local imports and avoid syntax that requires compilation, such as `enum`.
-3. Develop and test with the [fake hosts and models](tests/fakes). Never put real credentials in fixtures or execute code from a pull request under review. Get approval before posting to a real host.
-4. Add a test for each behavior change. Update the README when the change affects users. See the [project review rules](DIFFBADGER.md) for examples.
-
-Format changed code and run the checks before opening a pull request.
-
-```sh
-npm run format
-npm run typecheck
-npm test
-npm run build
-```
-
-For console changes, install Chromium with `npx playwright install chromium` and run `npm run e2e` after the build.
-
-Open a pull request against `main`. Explain what changed, why, and how you tested it.
+New features, integrations, bug fixes, performance improvements, and documentation contributions are welcome. Have an idea? [Suggest a feature](https://github.com/kewlguy13x/diffbadger/issues/new?template=feature_request.yml) or see the [contributing guide](CONTRIBUTING.md) to get started. Please [report vulnerabilities privately](SECURITY.md).
 
 ## License
 

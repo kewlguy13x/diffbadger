@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest a new feature, integration, or improvement to DiffBadger.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome, even if you're still figuring out the details. If you'd like to build this, mention it so we can discuss the approach.
+
+        Search [issues](https://github.com/kewlguy13x/diffbadger/issues?q=is%3Aissue) and [pull requests](https://github.com/kewlguy13x/diffbadger/pulls?q=is%3Apr) first. If you find the same idea, share your use case there.
+
+        Use fictional examples. Leave out credentials, private code, and identifying repository details.
+        For a suspected vulnerability, [report it privately](https://github.com/kewlguy13x/diffbadger/security/policy).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe your current workflow and who would benefit from the change.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would you like DiffBadger to do?
+      description: A short example of the result you want is enough.
+      placeholder: I'd like to see which findings a new commit resolved without comparing two review summaries by hand.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Any workarounds or ideas for how this could work?

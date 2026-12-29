@@ -1323,6 +1323,49 @@ test("GitHub: app setup, reviews, pushes, commands and skip rules", async (t) =>
   );
 });
 
+async function checkAzureReplies(
+  stack: Stack,
+  repoId: string,
+  pr: number,
+  finding: string,
+) {
+  const { azure, store } = stack;
+  const dev = { uniqueName: "dev@example.com", displayName: "Dev Person" };
+  const threads = azure.threads(pr);
+  const summary = threads.find((t) => t.comments[0].content.includes(SUMMARY))!;
+  const inline = threads.find((t) => t.threadContext?.filePath)!;
+  const sync = async () => {
+    if (!stack.config.webhooks) await stack.service.poll();
+    await stack.settle();
+  };
+  const paused = () => store.pull(repoId, pr).paused;
+  await azure.replyToThread(pr, summary, dev, "@diffbadger pause");
+  await sync();
+  assert.equal(paused(), true, "summary replies accept commands");
+  await azure.replyToThread(pr, inline, dev, "@diffbadger resume");
+  await sync();
+  assert.equal(paused(), true, "inline replies cannot run commands");
+  const file = await azure.comment(pr, dev, "Another reviewer's file comment");
+  const otherFile = threads.find((t) => t.id === file.threadId)!;
+  otherFile.threadContext = inline.threadContext;
+  await azure.replyToThread(pr, otherFile, dev, "@diffbadger resume");
+  await azure.replyToThread(pr, otherFile, dev, finding + ": false positive");
+  await sync();
+  assert.equal(paused(), true, "untracked file threads cannot run commands");
+  assert.notEqual(store.feedback()[0].verdict, "false-positive");
+
+  const other = await azure.comment(pr, dev, "Follow-up");
+  const discussion = threads.find((t) => t.id === other.threadId)!;
+  await azure.replyToThread(pr, discussion, dev, "@diffbadger resume");
+  await sync();
+  assert.equal(paused(), false, "conversation replies accept commands");
+  await azure.replyToThread(pr, discussion, dev, finding + ": false positive");
+  await sync();
+  assert.equal(store.feedback()[0].id, finding);
+  assert.equal(store.feedback()[0].verdict, "false-positive");
+  assert.equal(store.feedback()[0].source, "comment");
+}
+
 test("Azure DevOps: token connection, service hooks, reviews and commands with OpenAI", async (t) => {
   const stack = await startStack(t);
   const { call, azure } = stack;
@@ -1421,6 +1464,7 @@ test("Azure DevOps: token connection, service hooks, reviews and commands with O
   assert.equal(v.usage?.length, 2);
   assert.equal(v.comments[0].state, "new");
   const originalId = v.comments[0].id;
+  assert.ok(originalId);
   assert.equal(stack.model.requests.at(-1)!.api, "openai");
   assert.match(
     stack.model.requests.at(-1)!.system + stack.model.requests.at(-1)!.user,
@@ -1448,6 +1492,7 @@ test("Azure DevOps: token connection, service hooks, reviews and commands with O
   assert.equal(stack.store.feedback()[0].id, originalId);
   assert.equal(stack.store.feedback()[0].verdict, "intentional");
   assert.equal(stack.store.feedback()[0].source, "comment");
+  await checkAzureReplies(stack, repo.id, prId, originalId);
 
   await azure.push(prId, {
     files: {
@@ -2106,6 +2151,7 @@ test("polling mode: Azure DevOps without service hooks", async (t) => {
     store.feedback()[0].id,
     reviewsFor(s, repo.id, prId)[0].comments[0].id,
   );
+  await checkAzureReplies(stack, repo.id, prId, store.feedback()[0].id);
   await azure.comment(prId, dev, "@diffbadger review");
   s = await check();
   assert.equal(reviewsFor(s, repo.id, prId).length, 2);
@@ -3639,6 +3685,7 @@ test("ordinary reply verdicts require a clear stance", () => {
     assert.equal(verdictFor(text), "helpful", text);
   for (const text of [
     "Not a bug.",
+    "Can't happen.",
     "False positive",
     "This is a false positive.",
   ])
@@ -3654,6 +3701,12 @@ test("ordinary reply verdicts require a clear stance", () => {
     "Fixed?",
     "Not fixed",
     "Confirmed, not correct.",
+    "Confirmed, this isn't an issue.",
+    "Correct, this isn’t a bug.",
+    "Confirmed, this wasn't a bug.",
+    "Correct, that wasn’t an issue.",
+    "Confirmed, that doesn't happen.",
+    "Correct, that is not a problem.",
     "Good catch, not yet fixed.",
     "Fixed in a later PR?",
     "Good catch, but wrong here",

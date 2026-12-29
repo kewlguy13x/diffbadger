@@ -836,6 +836,14 @@ export function createAzureClient(config: AzureConfig): HostClient {
     async findingThreads(repo, pr) {
       return markers(repo, pr).findings(await listThreads(repo, pr));
     },
+    async threadKind(repo, pr, id) {
+      const thread = await call<AzThread>(
+        "GET",
+        `${repoPath(repo)}/pullRequests/${pr}/threads/${encodeURIComponent(id)}`,
+      );
+      if (thread.isDeleted || String(thread.id) !== id) return null;
+      return thread.threadContext?.filePath ? "inline" : "conversation";
+    },
 
     async listRepos() {
       const body = await call<{ value: AzRepo[] }>(
@@ -1160,7 +1168,12 @@ export function createAzureClient(config: AzureConfig): HostClient {
               id: inline
                 ? `inline:${pr}:${thread.id}:${c.id}`
                 : `${thread.id}:${c.id}`,
-              ...(c.parentCommentId ? { threadId: String(thread.id) } : {}),
+              ...(c.parentCommentId
+                ? {
+                    threadId: String(thread.id),
+                    threadKind: inline ? "inline" : "conversation",
+                  }
+                : {}),
               pr,
               actor,
               actorIsBot: isServiceIdentity(actor, c.author?.displayName),

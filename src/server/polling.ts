@@ -238,6 +238,7 @@ export function createPolling(
             actorIsBot: c.actorIsBot,
             body: c.body,
             threadId: c.threadId,
+            threadKind: c.threadKind,
             createdAt: c.createdAt,
             feedbackOnly: closing.includes(c.pr),
           });

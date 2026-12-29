@@ -89,9 +89,12 @@ export type PublishResult = PublishState & {
   rejected: string[];
 };
 
-// A pull request conversation comment found by polling.
+export type ThreadKind = "inline" | "conversation";
+
+// A pull request comment found by polling.
 export type PolledComment = {
   threadId?: string;
+  threadKind?: ThreadKind;
   id: string; // stable per comment on its host
   pr: number;
   actor: string; // login (GitHub) or unique name (Azure DevOps)
@@ -155,6 +158,12 @@ export interface HostClient {
   listFolders(repo: RepoRef): Promise<{ path: string; files: number }[]>;
   // Recover host thread IDs for inline findings published before they were stored.
   findingThreads(repo: RepoRef, pr: number): Promise<Record<string, string>>;
+  // Azure service hooks identify a reply's thread without its file context.
+  threadKind?(
+    repo: RepoRef,
+    pr: number,
+    id: string,
+  ): Promise<ThreadKind | null>;
   // Create or edit the one summary comment, then add inline comments not posted yet.
   publish(
     repo: RepoRef,
@@ -217,6 +226,7 @@ export type HostEvent = { deliveryId?: string } & (
   | {
       kind: "comment";
       threadId?: string;
+      threadKind?: ThreadKind;
       createdAt?: string;
       feedbackOnly?: boolean;
       connectionId: string;

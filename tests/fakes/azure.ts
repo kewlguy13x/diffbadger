@@ -909,6 +909,11 @@ export async function startFakeAzure(options: FakeAzureOptions = {}) {
     if (method === "GET" && restIs("pullrequests", "*", "threads")) {
       return [200, { count: pull.threads.length, value: pull.threads }];
     }
+    if (method === "GET" && restIs("pullrequests", "*", "threads", "*")) {
+      const thread = pull.threads.find((t) => t.id === Number(rest[3]));
+      if (!thread) throw new ApiError(404, "Thread not found");
+      return [200, thread];
+    }
     if (method === "POST" && restIs("pullrequests", "*", "threads"))
       return [200, await postThread(pull, body)];
     if (

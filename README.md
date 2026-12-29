@@ -184,7 +184,7 @@ docker compose up -d --build
 
 ## Comment commands
 
-Write a separate comment in the pull request conversation. On GitHub you need write access. On Azure DevOps any project member can use commands.
+Write a separate comment in the pull request conversation. On GitHub you need write access. On Azure DevOps any project member can use commands, including in replies to the summary or another conversation thread. Replies on files are for feedback only.
 
 ```text
 @diffbadger ask What happens if the customer cancels twice?

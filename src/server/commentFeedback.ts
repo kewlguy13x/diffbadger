@@ -44,6 +44,7 @@ export function verdictFor(text: string): Feedback["verdict"] | undefined {
   if (
     !invalid.test(body) &&
     !intentional.test(body) &&
+    !/\bnot\b|n[’']t\b/i.test(body) &&
     /^(?:fixed|good catch|nice catch|confirmed|helpful|addressed|correct|you[’']re right)(?:[.,!:]|$| (?:in|by|and fixed|on|against)\b)/i.test(
       start,
     )
@@ -67,13 +68,16 @@ export async function inferFeedback(
   const [named] = ids;
   // Without a thread or ID, "fixed" could refer to anyone's comment.
   const addressed = /^\s*@?diffbadger\b[,:]?\s*/i;
+  const inline = event.threadKind === "inline" ? event.threadId : undefined;
   const summary =
-    !!event.threadId && event.threadId === publish.summaryThreadId;
+    event.threadKind === "conversation" &&
+    !!event.threadId &&
+    event.threadId === publish.summaryThreadId;
   const sole =
     (summary || addressed.test(event.body)) && memory.issues.length === 1
       ? memory.issues[0].id
       : undefined;
-  if (!event.threadId && !named && !sole) return;
+  if (!inline && !named && !sole) return;
   const verdict = verdictFor(
     event.body
       .replace(addressed, "")
@@ -95,7 +99,7 @@ export async function inferFeedback(
   // Older installations stored only the published keys. Recover the roots
   // once from the host, without replaying commands or overwriting a new review.
   let threads = publish.inlineThreads;
-  if (event.threadId && !threads && publish.inlineKeys.length) {
+  if (inline && !threads && publish.inlineKeys.length) {
     const recovered = await client.findingThreads(ref, event.pr);
     if (!current()) return;
     const fresh = ctx.store.pull(repo.id, event.pr).publish;
@@ -104,9 +108,8 @@ export async function inferFeedback(
       publish: { ...fresh, inlineThreads: threads },
     });
   }
-  const thread = event.threadId && threads?.[event.threadId];
-  if (event.threadId && !summary && (!thread || (named && named !== thread)))
-    return;
+  const thread = inline && threads?.[inline];
+  if (inline && (!thread || (named && named !== thread))) return;
   const issue = memory.issues.find((i) => i.id === (thread || named || sole));
   if (!issue || !(await client.hasWriteAccess(ref, event.actor)) || !current())
     return;

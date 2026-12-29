@@ -882,7 +882,9 @@ export function createGitHubClient(config: GitHubAppConfig): HostClient {
             if (!wanted.has(pr)) continue;
             comments.push({
               id: inline ? "review:" + c.id : String(c.id),
-              ...(inline ? { threadId: String(c.in_reply_to_id) } : {}),
+              ...(inline
+                ? { threadId: String(c.in_reply_to_id), threadKind: "inline" }
+                : {}),
               pr,
               actor: c.user?.login ?? "",
               actorIsBot: c.user?.type === "Bot",
@@ -1036,6 +1038,7 @@ export function parseGitHubWebhook(
       actor,
       actorIsBot: payload.sender?.type === "Bot",
       threadId: String(parent),
+      threadKind: "inline",
       createdAt: payload.comment?.created_at,
       body: payload.comment?.body ?? "",
       ...deliveryId,

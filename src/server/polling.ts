@@ -19,6 +19,7 @@ type PollState = {
   floor: string; // comments from before polling began are never acted on
   at: string; // the next comment check starts here, less the overlap
   ids: Record<string, string>; // handled comment id -> createdAt
+  closing?: number[]; // one final feedback check even if the PR just merged
   open: number[]; // pull requests open at the last check
 };
 
@@ -197,7 +198,18 @@ export function createPolling(
     } else {
       // Saved before reading comments, so a failure there cannot make the
       // pull requests just noted look reopened next time.
-      const next: PollState = { ...state, ids: { ...state.ids }, open };
+      const closing = [
+        ...new Set([...state.open, ...(state.closing ?? [])]),
+      ].filter(
+        (pr) =>
+          !open.includes(pr) && store.pull(repo.id, pr).memory.issues.length,
+      );
+      const next: PollState = {
+        ...state,
+        ids: { ...state.ids },
+        open,
+        closing,
+      };
       save(next);
       const since = new Date(
         Math.max(
@@ -205,9 +217,11 @@ export function createPolling(
           Date.parse(state.at) - COMMENT_OVERLAP_MS,
         ),
       ).toISOString();
-      const { comments, truncated, resumeAt } = open.length
-        ? await client.listComments(ref, since, open)
+      const watched = [...open, ...closing];
+      const { comments, truncated, resumeAt } = watched.length
+        ? await client.listComments(ref, since, watched)
         : { comments: [], truncated: false, resumeAt: undefined };
+      let retryClosing = false;
       for (const c of comments) {
         if (gone()) return;
         if (next.ids[c.id] || Date.parse(c.createdAt) < Date.parse(since))
@@ -223,11 +237,15 @@ export function createPolling(
             actor: c.actor,
             actorIsBot: c.actorIsBot,
             body: c.body,
+            threadId: c.threadId,
+            createdAt: c.createdAt,
+            feedbackOnly: closing.includes(c.pr),
           });
         } catch (e) {
           // A temporary host failure: try again next check. If it lasts, the
           // comment drops out of the window on its own.
           if (isRetryable(e)) {
+            if (closing.includes(c.pr)) retryClosing = true;
             delete next.ids[c.id];
             save(next);
           }
@@ -235,6 +253,7 @@ export function createPolling(
       }
       // When the host cut the list short, continue from the last comment read
       // (on any pull request) instead of skipping the rest.
+      if (!truncated && !retryClosing) delete next.closing;
       next.at = truncated
         ? (resumeAt ?? comments.at(-1)?.createdAt ?? state.at)
         : started;

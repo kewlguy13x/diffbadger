@@ -283,6 +283,10 @@ While the file is there, it sets all three tabs and they are locked in the conso
 4. The cost of all reviews divided by the number of helpful findings.
 5. The typical time from an event, such as a push, to the posted review. It includes any waiting.
 
+**Feedback from PR comments** counts clear replies like `Good catch!`, `Not a bug` and `By design` separately. Reply on the finding itself or include its ID in a conversation comment. Look under **Reviewer > Repository conventions** for the author and finding behind each estimate. Only the latest clear reply counts per finding. An explicit rating replaces the estimate and takes priority over later replies. [How comment feedback works](../README.md#feedback-from-ordinary-comments).
+
+![Quality shows one helpful reply and zero explicit ratings](images/quality-comments.png)
+
 ## When a review does not show up
 
 Paste the pull request's link into the search box at the top of the console, or select **Check a pull request** in Activity. DiffBadger says what it would do with the pull request, and why.

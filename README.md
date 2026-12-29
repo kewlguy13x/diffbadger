@@ -190,7 +190,7 @@ Write a separate comment in the pull request conversation. On GitHub you need wr
 @diffbadger ask What happens if the customer cancels twice?
 ```
 
-Start each command with `@diffbadger`. A finding keeps its 16-character ID across pushes. Where you see `[id]`, you can omit the ID if there's only one finding.
+Start each command with `@diffbadger`. A finding keeps its 16-character ID across pushes. DiffBadger reuses the original inline thread when a nearby edit leaves one clear match for the same problem. It reports the new location in the summary. Where you see `[id]`, you can omit the ID if there's only one finding.
 
 | After `@diffbadger` | What happens |
 |---|---|
@@ -200,6 +200,16 @@ Start each command with `@diffbadger`. A finding keeps its 16-character ID acros
 | `explain [id]`, `suggest [id]`, `recheck [id]` | Take a closer look at one finding |
 | `dismiss <id>`, `reopen <id>` | Close or reopen a finding |
 | `helpful [id]`, `false-positive [id]`, `intentional [id]` | Rate a finding, optionally adding a note |
+
+### Feedback from ordinary comments
+
+Reply directly to a DiffBadger finding with a clear verdict such as `Good catch, fixed in abc1234`, `False positive` or `This is intentional`. In a conversation comment, include the finding ID. If the pull request has only one finding, you can also start with `DiffBadger, good catch!`
+
+**Analytics > Quality** shows inferred feedback separately. An explicit rating always takes precedence. Only explicit ratings affect the acceptance count, false positive rate and cost per confirmed defect. A reply never marks a finding fixed or dismissed.
+
+This runs with comment commands enabled on published reviews. The same author permissions apply. DiffBadger uses local English phrase matching, skips ambiguous replies, and saves the verdict and attribution without copying the comment text. It makes no model calls or acknowledgement posts for inferred feedback.
+
+Polling includes inline replies automatically. Existing GitHub Apps using webhooks need the **Pull request review comment** event enabled for inline replies. New webhook apps request it during setup. DiffBadger can recognize new replies to older threads. It does not import historical discussions.
 
 ## Review instructions
 

@@ -664,6 +664,17 @@ function Quality({ rows }: { rows: Review[] }) {
         />
       </div>
       <section className="card stack">
+        <h2>Feedback from PR comments</h2>
+        <p>
+          {all.inferred.helpful} helpful · {all.inferred.falsePositive} false
+          positive · {all.inferred.intentional} intentional
+        </p>
+        <p className="dim small">
+          DiffBadger infers these counts from comments about specific findings.
+          Explicit ratings replace estimates and determine the metrics above.
+        </p>
+      </section>
+      <section className="card stack">
         <h2>By repository and model</h2>
         <p className="dim small">
           Accepted counts unique findings marked helpful. Intentional changes

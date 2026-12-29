@@ -115,6 +115,7 @@ export type FakeComment = {
 };
 
 export type FakeReviewComment = {
+  parentId?: number;
   id: number;
   repoId: number;
   pr: number;
@@ -550,6 +551,7 @@ export async function startFakeGitHub(
       line: c.line,
       side: c.side,
       commit_id: c.commitId,
+      in_reply_to_id: c.parentId,
       user: userJson(c.author, c.author.endsWith("[bot]") ? "Bot" : "User"),
       created_at: c.createdAt,
     };
@@ -1145,6 +1147,19 @@ export async function startFakeGitHub(
       const pull = pullOf(m[1]);
       // Like GitHub, the list stops at 3000 files.
       return pull ? paged(url, pullDiff(pull).slice(0, 3000)) : NOT_FOUND;
+    }
+    if (method === "GET" && rest === "/pulls/comments") {
+      const since = q.get("since");
+      const list = state.reviewComments.filter(
+        (c) => c.repoId === repo.id && (!since || c.createdAt >= since),
+      );
+      return paged(
+        url,
+        list.map((c) => ({
+          ...reviewCommentJson(c),
+          pull_request_url: `${apiUrl()}/repos/${fullName(repo)}/pulls/${c.pr}`,
+        })),
+      );
     }
     if ((m = /^\/pulls\/(\d+)\/comments$/.exec(rest))) {
       const pull = pullOf(m[1]);
@@ -1834,6 +1849,30 @@ export async function startFakeGitHub(
       const comment = addComment(pull, author, authorType, body);
       await emit(pull.repo, "issue_comment", commentPayload(pull, comment));
       return comment;
+    },
+
+    async replyToReview(
+      pull: FakePull,
+      parent: FakeReviewComment,
+      author: string,
+      body: string,
+    ) {
+      const reply = {
+        ...parent,
+        id: nextId(),
+        parentId: parent.id,
+        author,
+        body,
+        createdAt: now(),
+      };
+      state.reviewComments.push(reply);
+      await emit(pull.repo, "pull_request_review_comment", {
+        action: "created",
+        pull_request: pullJson(pull),
+        comment: reviewCommentJson(reply),
+        sender: userJson(author, author.endsWith("[bot]") ? "Bot" : "User"),
+      });
+      return reply;
     },
 
     // Sends a ping to every App with a hook URL, as GitHub does after App creation.

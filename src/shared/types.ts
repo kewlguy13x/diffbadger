@@ -48,6 +48,7 @@ export type ReviewOptions = {
   fallback?: { providerId: string; model: string } | null;
 };
 export type Feedback = {
+  source?: "comment"; // absent for explicit ratings, including older rows
   repoId: string;
   pr: number;
   id: string;

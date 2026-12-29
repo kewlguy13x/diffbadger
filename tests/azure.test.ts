@@ -66,6 +66,7 @@ async function startReceiver(t: TestContext, connectionId = "conn-1") {
       );
       if (event?.deliveryId) deliveryIds.push(event.deliveryId);
       if (event) delete event.deliveryId;
+      if (event?.kind === "comment") delete event.createdAt;
       events.push(event);
       res.writeHead(200).end();
     } catch {

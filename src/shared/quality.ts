@@ -10,7 +10,9 @@ export function quality(reviews: Row[], feedback: Feedback[]) {
       r.comments.flatMap((f) => (f.id ? [key(r, f.id)] : [])),
     ),
   );
-  const rated = feedback.filter((f) => findings.has(key(f, f.id)));
+  const applicable = feedback.filter((f) => findings.has(key(f, f.id)));
+  const rated = applicable.filter((f) => !f.source);
+  const inferred = applicable.filter((f) => f.source === "comment");
   const accepted = rated.filter((f) => f.verdict === "helpful").length;
   const falsePositives = rated.filter(
     (f) => f.verdict === "false-positive",
@@ -50,6 +52,12 @@ export function quality(reviews: Row[], feedback: Feedback[]) {
     count: rows.length,
     accepted,
     rated: rated.length,
+    inferred: {
+      helpful: inferred.filter((f) => f.verdict === "helpful").length,
+      falsePositive: inferred.filter((f) => f.verdict === "false-positive")
+        .length,
+      intentional: inferred.filter((f) => f.verdict === "intentional").length,
+    },
     falsePositives,
     fixed: rows
       .flatMap((r) => r.progress ?? [])

@@ -589,3 +589,26 @@ test("fenced uses at least three backticks and outgrows any run inside", () => {
   assert.equal(fenced("x"), "```\nx\n```");
   assert.equal(fenced("a ``` b", "ts"), "````ts\na ``` b\n````");
 });
+
+test("duplicate wording on one line uses the most severe report without consuming an inline slot", () => {
+  const plan = planWith({ "src/a.ts": [1, 2] });
+  const out = placeFindings(
+    [
+      raw("src/a.ts", 1, "medium", "The upload error is hidden"),
+      raw("src/a.ts", 1, "high", "Upload error is still hidden."),
+      raw("src/a.ts", 1, "medium", "Upload error is not hidden"),
+      raw("src/a.ts", 2, "medium", "Upload error is hidden"),
+    ],
+    settings({ maxComments: 3 }),
+    plan,
+    false,
+  );
+  assert.deepEqual(
+    out.map((f) => [f.line, f.severity, f.posted]),
+    [
+      [1, "high", "inline"],
+      [1, "medium", "inline"],
+      [2, "medium", "inline"],
+    ],
+  );
+});

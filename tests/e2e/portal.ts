@@ -338,6 +338,29 @@ try {
     "shadow questions and feedback stay separate from published reviews",
     async (p) => {
       const pull = stack.github.state.pulls.at(-1)!;
+      await stack.github.replyToReview(
+        pull,
+        stack.github.reviewCommentsOn(pull)[0],
+        "dev",
+        "Good catch, fixed in abc1234.",
+      );
+      await stack.sync();
+      await p.reload();
+      await p.getByRole("tab", { name: "Reviewer" }).click();
+      await p.getByText(/Repository conventions · 1/).click();
+      await p.getByText(/helpful \(inferred from PR comment\)/).waitFor();
+      const repoUrl = p.url();
+      await p.goto(`${base}/#Analytics`);
+      await p.getByRole("button", { name: "Quality", exact: true }).click();
+      await p
+        .getByText("1 helpful · 0 false positive · 0 intentional")
+        .waitFor();
+      await p.getByText("0 findings rated").waitFor();
+      const size = p.viewportSize()!;
+      await p.setViewportSize({ width: 1920, height: 1080 });
+      await p.screenshot({ path: join(shots, "quality-comments.png") });
+      await p.setViewportSize(size);
+      await p.goto(repoUrl);
       await stack.github.comment(
         pull,
         "dev",
@@ -718,6 +741,10 @@ try {
     async (p) => {
       await p.getByRole("button", { name: "Quality", exact: true }).click();
       await p.getByText("1 finding rated").waitFor();
+      await p.getByText("Feedback from PR comments").waitFor();
+      await p
+        .getByText("0 helpful · 0 false positive · 0 intentional")
+        .waitFor();
       await p.getByText("Median review time").waitFor();
       await p.getByText("Context cache hits").waitFor();
       await p.getByText("Coverage", { exact: true }).waitFor();

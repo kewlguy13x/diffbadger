@@ -105,6 +105,8 @@ type AzItem = {
   contentMetadata?: { isBinary?: boolean };
 };
 type AzComment = {
+  parentCommentId?: number;
+  _links?: { self?: { href?: string } };
   id: number;
   content?: string;
   isDeleted?: boolean;
@@ -677,13 +679,10 @@ export function createAzureClient(config: AzureConfig): HostClient {
     return { entries: await iterationEntries(repo, pull, latest), base };
   }
 
-  async function listThreads(
-    repo: RepoRef,
-    pull: PullFacts,
-  ): Promise<AzThread[]> {
+  async function listThreads(repo: RepoRef, pr: number): Promise<AzThread[]> {
     const body = await call<{ value: AzThread[] }>(
       "GET",
-      `${repoPath(repo)}/pullRequests/${pull.number}/threads`,
+      `${repoPath(repo)}/pullRequests/${pr}/threads`,
     );
     return body.value.filter((t) => !t.isDeleted);
   }
@@ -790,8 +789,53 @@ export function createAzureClient(config: AzureConfig): HostClient {
       : "Last delivery failed";
   }
 
+  function markers(repo: RepoRef, pr: number) {
+    // Comments here are posted under the credential's identity, so anyone
+    // on the pull request could post a look-alike marker. DiffBadger's
+    // markers carry a signature keyed by a secret, and only signed ones
+    // count. New markers use markerKey when set; markers signed with the
+    // PAT, as before markerKey existed, still count while that PAT is in use.
+    const legacy =
+      config.credential.kind === "pat"
+        ? config.credential.pat
+        : config.credential.clientSecret;
+    const keys = [...new Set([config.markerKey ?? legacy, legacy])];
+    const sign = (what: string, key = keys[0]) =>
+      createHmac("sha256", key)
+        .update(`diffbadger:${repo.externalId}:${pr}:${what}`)
+        .digest("hex")
+        .slice(0, 20);
+    const isSigned = (what: string, sig: string) =>
+      keys.some((key) => sign(what, key) === sig);
+    const summarySigs = keys.map(
+      (key) => `<!-- diffbadger:sig ${sign("summary", key)} -->`,
+    );
+    function findings(threads: AzThread[]) {
+      const result: Record<string, string> = {};
+      for (const thread of threads) {
+        const root = thread.comments?.[0];
+        if (
+          !thread.threadContext?.filePath ||
+          !root ||
+          root.isDeleted ||
+          root.parentCommentId
+        )
+          continue;
+        const match = /<!-- diffbadger:finding (\S+) ([0-9a-f]{20}) -->$/.exec(
+          root.content?.trim() ?? "",
+        );
+        if (match && isSigned(match[1], match[2])) result[thread.id] = match[1];
+      }
+      return result;
+    }
+    return { sign, summarySigs, findings };
+  }
+
   return {
     host: "Azure DevOps",
+    async findingThreads(repo, pr) {
+      return markers(repo, pr).findings(await listThreads(repo, pr));
+    },
 
     async listRepos() {
       const body = await call<{ value: AzRepo[] }>(
@@ -973,31 +1017,12 @@ export function createAzureClient(config: AzureConfig): HostClient {
       review,
       prior: PublishState,
     ): Promise<PublishResult> {
-      // Comments here are posted under the credential's identity, so anyone
-      // on the pull request could post a look-alike marker. DiffBadger's
-      // markers carry a signature keyed by a secret, and only signed ones
-      // count. New markers use markerKey when set; markers signed with the
-      // PAT, as before markerKey existed, still count while that PAT is in use.
-      const legacy =
-        config.credential.kind === "pat"
-          ? config.credential.pat
-          : config.credential.clientSecret;
-      const keys = [...new Set([config.markerKey ?? legacy, legacy])];
-      const sign = (what: string, key = keys[0]) =>
-        createHmac("sha256", key)
-          .update(`diffbadger:${repo.externalId}:${pull.number}:${what}`)
-          .digest("hex")
-          .slice(0, 20);
-      const isSigned = (what: string, sig: string) =>
-        keys.some((key) => sign(what, key) === sig);
-      const summarySigs = keys.map(
-        (key) => `<!-- diffbadger:sig ${sign("summary", key)} -->`,
-      );
+      const { sign, summarySigs, findings } = markers(repo, pull.number);
       const content = withSummaryMarker(review.summary) + `\n${summarySigs[0]}`;
       const threadsPath = `${repoPath(repo)}/pullRequests/${pull.number}/threads`;
       let threads: AzThread[] | undefined;
       const loadThreads = async () =>
-        (threads ??= await listThreads(repo, pull));
+        (threads ??= await listThreads(repo, pull.number));
 
       let summaryThreadId = prior.summaryThreadId;
       let summaryCommentId = prior.summaryCommentId;
@@ -1064,26 +1089,20 @@ export function createAzureClient(config: AzureConfig): HostClient {
       }
 
       const posted = new Set(prior.inlineKeys);
+      const inlineThreads = { ...prior.inlineThreads };
       const rejected: string[] = [];
       const pending = review.inline.filter((c) => !posted.has(c.key));
-      if (pending.length) {
+      if (pending.length || (!prior.inlineThreads && prior.inlineKeys.length)) {
         // Keys already on the pull request (for example after a partly failed
         // publish) count as posted.
-        for (const thread of await loadThreads()) {
-          for (const comment of thread.comments ?? []) {
-            for (const match of comment.isDeleted
-              ? []
-              : (comment.content ?? "").matchAll(
-                  /<!-- diffbadger:finding (\S+) ([0-9a-f]{20}) -->/g,
-                ))
-              if (isSigned(match[1], match[2])) posted.add(match[1]);
-          }
-        }
+        const recovered = findings(await loadThreads());
+        Object.assign(inlineThreads, recovered);
+        for (const key of Object.values(recovered)) posted.add(key);
       }
       for (const inline of pending) {
         if (posted.has(inline.key)) continue;
         try {
-          await createThread(
+          const thread = await createThread(
             repo,
             pull,
             `${inline.body}\n\n<!-- diffbadger:finding ${inline.key} ${sign(inline.key)} -->`,
@@ -1097,6 +1116,7 @@ export function createAzureClient(config: AzureConfig): HostClient {
             },
           );
           posted.add(inline.key);
+          inlineThreads[thread.id] = inline.key;
         } catch (error) {
           if (error instanceof HostError && error.status === 400)
             rejected.push(inline.key);
@@ -1107,6 +1127,7 @@ export function createAzureClient(config: AzureConfig): HostClient {
         summaryThreadId,
         summaryCommentId,
         inlineKeys: [...posted],
+        inlineThreads,
         rejected,
       };
     },
@@ -1118,7 +1139,7 @@ export function createAzureClient(config: AzureConfig): HostClient {
 
     async listComments(repo, since, prs) {
       // Azure DevOps has no repo-wide comment feed, so each open pull request's
-      // threads are read. Inline (file) threads and system messages are skipped.
+      // threads are read. Only replies are useful on file threads.
       const found: PolledComment[] = [];
       for (const pr of prs) {
         const body = await call<{ value: AzThread[] }>(
@@ -1126,16 +1147,20 @@ export function createAzureClient(config: AzureConfig): HostClient {
           `${repoPath(repo)}/pullRequests/${pr}/threads`,
         );
         for (const thread of body.value) {
-          if (thread.isDeleted || thread.threadContext?.filePath) continue;
+          if (thread.isDeleted) continue;
+          const inline = !!thread.threadContext?.filePath;
           for (const c of thread.comments ?? []) {
-            if (c.isDeleted) continue;
+            if (c.isDeleted || (inline && !c.parentCommentId)) continue;
             if (c.commentType !== 1 && c.commentType !== "text") continue;
             const at = c.publishedDate ?? "";
             // Azure returns up to seven fractional digits, so compare as times.
             if (!(Date.parse(at) >= Date.parse(since))) continue;
             const actor = c.author?.uniqueName ?? "";
             found.push({
-              id: `${thread.id}:${c.id}`,
+              id: inline
+                ? `inline:${pr}:${thread.id}:${c.id}`
+                : `${thread.id}:${c.id}`,
+              ...(c.parentCommentId ? { threadId: String(thread.id) } : {}),
               pr,
               actor,
               actorIsBot: isServiceIdentity(actor, c.author?.displayName),
@@ -1311,7 +1336,7 @@ type HookPayload = {
     createdBy?: AzIdentity;
     repository?: { id?: string };
     lastMergeSourceCommit?: { commitId?: string };
-    comment?: { content?: string; author?: AzIdentity };
+    comment?: AzComment;
     pullRequest?: { pullRequestId?: number; repository?: { id?: string } };
   };
 };
@@ -1355,6 +1380,20 @@ export function parseAzureWebhook(
   }
 
   if (payload.eventType === "ms.vss-code.git-pullrequest-comment-event") {
+    const comment = resource.comment;
+    if (
+      comment?.isDeleted ||
+      (comment?.commentType !== undefined &&
+        comment.commentType !== "text" &&
+        comment.commentType !== 1)
+    )
+      return null;
+    const thread = comment?.parentCommentId
+      ? /\/threads\/(\d+)\/comments\//i.exec(
+          comment._links?.self?.href ?? "",
+        )?.[1]
+      : undefined;
+    if (comment?.parentCommentId && !thread) return null;
     const author = resource.comment?.author ?? {};
     const pr = resource.pullRequest?.pullRequestId;
     if (!pr || !resource.pullRequest?.repository?.id) return null;
@@ -1369,6 +1408,8 @@ export function parseAzureWebhook(
         author.displayName,
       ),
       body: resource.comment?.content ?? "",
+      ...(comment?.publishedDate ? { createdAt: comment.publishedDate } : {}),
+      ...(thread ? { threadId: thread } : {}),
       ...deliveryId,
     };
   }

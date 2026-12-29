@@ -3,6 +3,7 @@
 import type { HostEvent } from "./hosts/types.ts";
 import type { Feedback } from "../shared/types.ts";
 import { parseCommand } from "../shared/triggers.ts";
+import { inferFeedback } from "./commentFeedback.ts";
 import { mask } from "./insights.ts";
 import {
   mayPublish,
@@ -39,8 +40,10 @@ export async function handleComment(
   // Our own summaries and findings come back as comment events, posted
   // under the token owner's name on Azure DevOps.
   if (event.body.includes("<!-- diffbadger:")) return;
-  const command = parseCommand(event.body);
-  if (!command) return;
+  // Inline replies and comments seen only after merge cannot issue commands.
+  const command =
+    event.threadId || event.feedbackOnly ? null : parseCommand(event.body);
+  if (!command) return inferFeedback(ctx, repo, event);
   const { action, id, note } = splitCommand(command);
   const client = ctx.clientFor(repo.connectionId);
   const ref = ctx.refFor(repo);

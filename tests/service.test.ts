@@ -9,6 +9,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
 import { loadConfig, VERSION } from "../src/server/config.ts";
+import { verdictFor } from "../src/server/commentFeedback.ts";
 import { openStore } from "../src/server/db.ts";
 import { sealer as makeSealer } from "../src/server/secrets.ts";
 import { createService } from "../src/server/service.ts";
@@ -1437,6 +1438,17 @@ test("Azure DevOps: token connection, service hooks, reviews and commands with O
   assert.equal(inline.length, 1);
   assert.equal(inline[0].threadContext!.rightFileStart!.line, 1);
 
+  await azure.replyToThread(
+    prId,
+    inline[0],
+    { uniqueName: "dev@example.com", displayName: "Dev Person" },
+    "This is by design.",
+  );
+  await stack.settle();
+  assert.equal(stack.store.feedback()[0].id, originalId);
+  assert.equal(stack.store.feedback()[0].verdict, "intentional");
+  assert.equal(stack.store.feedback()[0].source, "comment");
+
   await azure.push(prId, {
     files: {
       "src/div.ts":
@@ -2083,6 +2095,17 @@ test("polling mode: Azure DevOps without service hooks", async (t) => {
   assert.equal(reviewsFor(s, repo.id, prId).length, 1);
 
   const dev = { uniqueName: "dev@contoso.com", displayName: "Dev" };
+  const thread = azure.threads(prId).find((t) => t.threadContext?.filePath)!;
+  const { publish } = store.pull(repo.id, prId);
+  delete publish.inlineThreads;
+  store.setPull(repo.id, prId, { publish });
+  await azure.replyToThread(prId, thread, dev, "Good catch, fixed in abc1234.");
+  await check();
+  assert.equal(store.feedback()[0].verdict, "helpful");
+  assert.equal(
+    store.feedback()[0].id,
+    reviewsFor(s, repo.id, prId)[0].comments[0].id,
+  );
   await azure.comment(prId, dev, "@diffbadger review");
   s = await check();
   assert.equal(reviewsFor(s, repo.id, prId).length, 2);
@@ -3484,4 +3507,162 @@ test("a truncated target tree leaves review coverage partial until a complete re
     .find((r) => r.headSha === pull.headSha)!;
   assert.equal(next.scope, "full");
   assert.equal(next.coverage?.partial, false);
+});
+
+for (const mode of ["on", "off"]) {
+  test(
+    "GitHub feedback is attributed, silent and subordinate to explicit commands with webhooks " +
+      mode,
+    async (t) => {
+      const stack = await startStack(t, { DIFFBADGER_WEBHOOKS: mode });
+      const { github, store, model, service } = stack;
+      await signUp(stack);
+      const provider = await addAnthropic(stack);
+      const gh = github.createRepo({
+        owner: "acme",
+        name: "demo",
+        files: { "src/a.ts": "old\n" },
+      });
+      github.setPermission(gh, "dev", "write");
+      const repo = await addRepo(
+        stack,
+        await connectGitHub(stack),
+        "acme/demo",
+        provider.id,
+        "claude-sonnet-5-5",
+      );
+      await patchRepo(stack, repo.id, {
+        settings: { ...repo.settings, settleMinutes: 0 },
+      });
+      const sync = async () => {
+        if (mode === "off") await service.poll();
+        await stack.settle();
+      };
+      const pull = await github.openPull({
+        repo: gh,
+        title: "Two issues",
+        author: "dev",
+        head: "work",
+        files: {
+          "src/a.ts":
+            "one // BUG(high): Missing check\ntwo // BUG(high): Missing test\n",
+        },
+      });
+      await sync();
+      const [root, other] = github.reviewCommentsOn(pull);
+      if (mode === "off") {
+        const { publish } = store.pull(repo.id, pull.number);
+        delete publish.inlineThreads;
+        store.setPull(repo.id, pull.number, { publish });
+      }
+      const [first, second] = store.pull(repo.id, pull.number).memory.issues;
+      assert.ok(root && other && first && second);
+      const before = model.requests.length;
+      const reply = (body: string, actor = "dev") =>
+        github.replyToReview(pull, root, actor, body);
+      await reply("Fixed in 0123abc", "stranger");
+      await reply("Good catch!", "dev[bot]");
+      await reply("Thanks!");
+      await github.comment(pull, "dev", "DiffBadger, good catch!");
+      await reply("Fixed in " + second.id);
+      await reply("@diffbadger pause");
+      await github.comment(pull, "dev", "Fixed in 0123abc");
+      await github.comment(
+        pull,
+        "dev",
+        "Fixed " + first.id + " and " + second.id,
+      );
+      await github.replyToReview(
+        pull,
+        { ...root, id: 999999 },
+        "dev",
+        "Confirmed.",
+      );
+      await sync();
+      assert.deepEqual(store.feedback(), []);
+      assert.equal(store.pull(repo.id, pull.number).paused, false);
+      await reply(
+        "Confirmed and fixed in 0123abc. Private discussion details.",
+      );
+      await github.comment(
+        pull,
+        "dev",
+        second.id + ": false positive. Already checked.",
+      );
+      await sync();
+      await sync();
+      assert.equal(store.feedback().length, 2);
+      const rating = () => store.feedback().find((f) => f.id === first.id)!;
+      assert.equal(rating().verdict, "helpful");
+      assert.equal(rating().source, "comment");
+      assert.equal(rating().note, "");
+      assert.equal(
+        store.feedback().find((f) => f.id === second.id)?.verdict,
+        "false-positive",
+      );
+      assert.equal(
+        github.commentsOn(pull).filter((c) => c.authorType === "Bot").length,
+        1,
+      );
+      await github.comment(pull, "dev", "Fixed " + first.id);
+      await sync();
+      assert.equal(rating().verdict, "helpful");
+      await github.comment(pull, "dev", "@diffbadger intentional " + first.id);
+      await sync();
+      await reply("Fixed in abc4567");
+      await sync();
+      assert.equal(rating().source, undefined);
+      assert.equal(rating().verdict, "intentional");
+      assert.equal(model.requests.length, before);
+      if (mode === "off") {
+        await github.replyToReview(pull, other, "dev", "This is by design.");
+        await github.comment(pull, "dev", "@diffbadger pause");
+        await github.closePull(pull);
+        await sync();
+        assert.equal(
+          store.feedback().find((f) => f.id === second.id)?.verdict,
+          "intentional",
+        );
+        assert.equal(store.pull(repo.id, pull.number).paused, false);
+      }
+    },
+  );
+}
+
+test("ordinary reply verdicts require a clear stance", () => {
+  for (const text of [
+    "Correct, and fixed in abc1234.",
+    "Fixed in 987abc",
+    "Thanks, good catch!",
+    "Confirmed.",
+  ])
+    assert.equal(verdictFor(text), "helpful", text);
+  for (const text of [
+    "Not a bug.",
+    "False positive",
+    "This is a false positive.",
+  ])
+    assert.equal(verdictFor(text), "false-positive", text);
+  for (const text of [
+    "Intentional.",
+    "Correct, and intended.",
+    "Working as intended",
+  ])
+    assert.equal(verdictFor(text), "intentional", text);
+  for (const text of [
+    "Looks good",
+    "Fixed?",
+    "Not fixed",
+    "Confirmed, not correct.",
+    "Good catch, not yet fixed.",
+    "Fixed in a later PR?",
+    "Good catch, but wrong here",
+    "Maybe intentional",
+    "> Fixed",
+    "Confirmed false positive",
+    "Correct for one case",
+    "Not intentional.",
+    "This is not a false positive.",
+  ])
+    assert.equal(verdictFor(text), undefined, text);
 });

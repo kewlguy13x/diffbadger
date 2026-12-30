@@ -407,6 +407,31 @@ test("large multi-file reviews with async work and hooks skip an unfocused secon
   assert.equal(calls, 1);
 });
 
+test("focused checks stay within the triggering batch and skip size-limited summaries", async () => {
+  const files = [
+    file("job.js", ["sql('DROP SCHEMA ' + tenant);"]),
+    file("normal.js", ["run();".repeat(10)]),
+  ];
+  for (const summaryOnly of [false, true]) {
+    const calls: string[][] = [];
+    const result = await analyze({
+      ...input,
+      files,
+      summaryOnly,
+      maxChars: 120,
+      ask: async (system, user, _verify, _state, checks) => {
+        calls.push(checks ?? []);
+        const focused = user.includes("## job.js") && !summaryOnly;
+        assert.equal(system.includes("shared server"), focused);
+        assert.equal(user.includes("Sites to check"), focused);
+        return { ...answer, findings: [] };
+      },
+    });
+    assert.equal(result.coverage.partial, false);
+    assert.deepEqual(calls, [summaryOnly ? [] : ["cleanup"], []]);
+  }
+});
+
 test("a reworded finding cannot take the ID of an exact match on the same line", () => {
   const f: Finding = { ...finding, posted: "inline" };
   const plan = planBatches([change], settings, 1000).batches[0];

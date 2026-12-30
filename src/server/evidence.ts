@@ -3,6 +3,7 @@
 import { posix } from "node:path";
 import type { ChangedFile, HostClient, RepoRef } from "./hosts/types.ts";
 import { ignoreMatcher, type Batch } from "./review.ts";
+import type { ReviewCheck } from "./reviewChecks.ts";
 
 import { mask, source } from "./insights.ts";
 const sensitive =
@@ -94,7 +95,11 @@ export function evidenceReader(
   let blocked: Set<string> | undefined;
   let paths: string[] | undefined;
   const cache = new Map<string, string>();
-  return async (batch: Batch, comparisons = new Map<string, Set<string>>()) => {
+  return async (
+    batch: Batch,
+    comparisons = new Map<string, Set<string>>(),
+    checks: ReviewCheck[] = [],
+  ) => {
     const dependencies = new Map<string, string[]>();
     const excerpts: string[] = [];
     let unavailable = false;
@@ -199,6 +204,35 @@ export function evidenceReader(
       }
     }
     const handlerLimit = excerpts.length + 2;
+    // A changed effect can suppress a reload without changing either request.
+    // Spend the existing handler slots on the read and write around the guard,
+    // even when short patches filled the first eight paths.
+    for (const { kind, path, line } of checks) {
+      if (excerpts.length >= handlerLimit) break;
+      if (
+        kind !== "refresh" ||
+        !targets.includes(path) ||
+        !batch.context.get(path)?.length
+      )
+        continue;
+      const lines = await linesFor(path);
+      for (const step of [-1, 1]) {
+        if (excerpts.length >= handlerLimit) break;
+        for (let distance = 1; distance <= 64; distance++) {
+          const i = line - 1 + step * distance;
+          if (
+            !/\b(?:fetch|request|axios(?:\.(?:get|put|post|patch))?)\s*\(/.test(
+              lines[i] ?? "",
+            )
+          )
+            continue;
+          excerpts.push(
+            JSON.stringify({ path, text: excerpt(lines, Math.max(0, i - 2)) }),
+          );
+          break;
+        }
+      }
+    }
     // Reserve reads for direct dependencies across the whole batch before
     // spending the file budget on possible callers near the first file.
     const searches = targets.slice(0, 8).map((path) => {

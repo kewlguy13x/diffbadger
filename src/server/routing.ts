@@ -1,4 +1,5 @@
 import { review, ModelError, type ModelRoute, type Urls } from "./models.ts";
+import type { CheckKind } from "./reviewChecks.ts";
 import {
   priceOf,
   reviewCost,
@@ -41,7 +42,12 @@ export function reviewer(
       : choice;
   let active: Target = repo;
   let fallbackReason: string | undefined;
-  async function ask(system: string, user: string, checkState = false) {
+  async function ask(
+    system: string,
+    user: string,
+    checkState = false,
+    checks?: CheckKind[],
+  ) {
     for (let attempt = 0; ; attempt++) {
       const latest = current();
       if (
@@ -75,6 +81,7 @@ export function reviewer(
             }),
           beforeCall,
           checkState,
+          checks,
         );
         // An answer with a few dropped findings is still usable; only an
         // unreadable answer (a malformed ModelError) counts toward switching.

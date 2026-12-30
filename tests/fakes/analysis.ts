@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createTwoFilesPatch } from "diff";
 import type { ModelAnswer } from "../../src/server/models.ts";
+import type { CheckKind } from "../../src/server/reviewChecks.ts";
 import { placeFindings } from "../../src/server/review.ts";
 import { analyze } from "../../src/server/analysis.ts";
 import { evidenceReader } from "../../src/server/evidence.ts";
@@ -41,6 +42,7 @@ export async function replay(
     system: string,
     user: string,
     checkState?: boolean,
+    checks?: CheckKind[],
   ) => Promise<ModelAnswer>,
   ignorePaths: string[] = [],
   instructions = "",
@@ -105,10 +107,10 @@ export async function replay(
       [...settings.ignorePaths, ...ignorePaths],
       new Set(files.map((f) => f.path)),
     ),
-    ask: async (system, user, _verification, checkState) => {
+    ask: async (system, user, _verification, checkState, checks) => {
       prompts.push({ system, user });
       return ask
-        ? await ask(system, user, checkState)
+        ? await ask(system, user, checkState, checks)
         : {
             summary: "Reviewed",
             findings: [],

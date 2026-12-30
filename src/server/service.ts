@@ -648,9 +648,9 @@ export function createService(opts: {
         scope,
         pull,
         summaryOnly: !!summaryOnlyReason,
-        evidence: (batch, comparisons) => {
+        evidence: (batch, comparisons, checks) => {
           checkHead();
-          return time("hostMs", () => evidence(batch, comparisons));
+          return time("hostMs", () => evidence(batch, comparisons, checks));
         },
         sources: async (paths) =>
           resolveSources(
@@ -660,9 +660,9 @@ export function createService(opts: {
             ),
             paths,
           ),
-        ask: (system, user, verification, checkState) =>
+        ask: (system, user, verification, checkState, checks) =>
           time(verification ? "verificationMs" : "analysisMs", () =>
-            model.ask(system, user, checkState),
+            model.ask(system, user, checkState, checks),
           ),
       });
       checkHead();

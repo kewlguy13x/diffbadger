@@ -4,7 +4,7 @@ export const source =
   /\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|rb|php|swift|kt|cpp|h|c)$/i;
 import { ignoreMatcher, type Batch } from "./review.ts";
 
-const tests =
+export const testPath =
   /(^|\/)(__tests__|tests?|specs?)\/|(^|\/)test_|[._](test|spec)\.|Tests?\.[^.]+$/i;
 // A secret-looking name, also inside a longer one such as AWS_SECRET_ACCESS_KEY
 // or DB_PASSWORD, and the = or : after it. The prefix is bounded, so a long
@@ -185,7 +185,7 @@ export function inspect(files: ChangedFile[], settings: Settings): Insights {
     const flag = (reason: string) => {
       if (signals.length < 30) signals.push({ path, reason });
     };
-    if (source.test(path) && tests.test(path))
+    if (source.test(path) && testPath.test(path))
       tested ||= additions > 0 && status !== "removed";
     else if (source.test(path) && additions) code = true;
     if (
@@ -209,7 +209,7 @@ export function inspect(files: ChangedFile[], settings: Settings): Insights {
     if (
       transitions.length < 30 &&
       /\.[cm]?[jt]sx?$/.test(path) &&
-      !tests.test(path) &&
+      !testPath.test(path) &&
       patch.includes("useState")
     ) {
       const stateReuse = reuseRisk(lines);

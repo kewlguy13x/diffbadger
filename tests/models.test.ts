@@ -511,7 +511,34 @@ test("reasoning effort is opt-in and uses the endpoint's wire format on every at
   assert.equal(requests[4].reasoning_effort, "low");
 });
 
-test("state reviews request structured decisions across providers and compatible retries", async (t) => {
+test("focused sections accept only requested, complete proposals and never substitute for verification", () => {
+  const proposal = {
+    path: "x.ts",
+    line: 5,
+    severity: "high",
+    title: "Wrong target",
+    body: "Drops shared data",
+    fix: "",
+  };
+  const section = { evidence: "selector matches both", findings: [proposal] };
+  const response = { findings: [], cleanup: section, binding: section };
+  assert.deepEqual(cleanAnswer(response).findings, []);
+  assert.deepEqual(cleanAnswer(response, ["cleanup"]).findings, [proposal]);
+  for (const cleanup of [
+    null,
+    {},
+    { ...section, evidence: "  " },
+    { ...section, findings: [null] },
+  ]) {
+    const answer = cleanAnswer({ ...response, findings: [proposal], cleanup }, [
+      "cleanup",
+    ]);
+    assert.equal(answer.malformed, true);
+    assert.deepEqual(answer.findings, [proposal]);
+  }
+});
+
+test("state reviews and focused checks request structured decisions across providers and compatible retries", async (t) => {
   const urls = {
     anthropicUrl: "https://provider.invalid",
     openaiUrl: "https://provider.invalid",
@@ -523,9 +550,18 @@ test("state reviews request structured decisions across providers and compatible
     guardLine: 6,
     guard: "if (pending) return;",
   };
+  const proposal = {
+    path: "store.ts",
+    line: 9,
+    severity: "medium",
+    title: "Stale display",
+    body: "Drops an accepted edit",
+    fix: "",
+  };
   const content = JSON.stringify({
     summary: "ok",
     findings: [],
+    ordering: { evidence: "Earlier timestamp ignored", findings: [proposal] },
     stateChecks: [check, null, { ...check, comparison: "7" }],
   });
   let calls = 0;
@@ -535,8 +571,22 @@ test("state reviews request structured decisions across providers and compatible
     const wire =
       body.output_config?.format.schema ??
       body.response_format?.json_schema.schema;
-    if (wire) assert.ok(wire.required.includes("stateChecks"));
-    else assert.match(body.messages[0].content, /stateChecks/);
+    if (wire) {
+      assert.ok(wire.required.includes("stateChecks"));
+      assert.ok(wire.required.includes("ordering"));
+      assert.deepEqual(wire.properties.ordering.required, [
+        "evidence",
+        "findings",
+      ]);
+      assert.deepEqual(
+        wire.properties.ordering.properties.findings,
+        wire.properties.findings,
+      );
+      assert.ok(!("binding" in wire.properties));
+    } else {
+      assert.match(body.messages[0].content, /stateChecks/);
+      assert.match(body.messages[0].content, /"ordering"/);
+    }
     if (url.endsWith("/v1/messages"))
       return Response.json({ content: [{ type: "text", text: content }] });
     if (url.startsWith("https://compatible.invalid") && wire)
@@ -554,8 +604,10 @@ test("state reviews request structured decisions across providers and compatible
       undefined,
       undefined,
       true,
+      ["ordering"],
     );
     assert.deepEqual(result.stateChecks, [check]);
+    assert.deepEqual(result.findings, [proposal]);
   }
   assert.equal(calls, 4);
 });

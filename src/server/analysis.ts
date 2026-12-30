@@ -5,12 +5,14 @@ import {
   stateInstructions,
 } from "./transitions.ts";
 import { focus } from "./focus.ts";
+import { reviewChecks, questions, type CheckKind } from "./reviewChecks.ts";
 import { Superseded } from "./metrics.ts";
 import { inspect, mask } from "./insights.ts";
 import type { Coverage, Settings, ReviewOptions } from "../shared/types.ts";
 import type { Source } from "../shared/prompt.ts";
 import {
   buildPrompt,
+  uniqueFindings,
   findingCap,
   includeBatch,
   planBatches,
@@ -37,6 +39,7 @@ type Inputs = {
     user: string,
     verification?: boolean,
     checkState?: boolean,
+    checks?: CheckKind[],
   ) => Promise<ModelAnswer>;
 };
 
@@ -67,6 +70,8 @@ export async function analyze(input: Inputs) {
   let canRecheck = batches.length < 4 && !input.summaryOnly;
   for (const [index, batch] of batches.entries()) {
     const { selected, comparisons } = focus(sources, batch.reviewed);
+    const checks = input.summaryOnly ? [] : reviewChecks(batch);
+    const kinds = [...new Set(checks.map((c) => c.kind))];
     const prompt = buildPrompt(
       settings,
       selected,
@@ -79,7 +84,7 @@ export async function analyze(input: Inputs) {
       excerpts,
       dependencies: related,
       unavailable,
-    } = await input.evidence(batch, comparisons);
+    } = await input.evidence(batch, comparisons, checks);
     if (unavailable) gaps.push("Some related source could not be read");
     const previous = memory.issues
       .filter((i) => i.status !== "fixed" && batch.added.has(i.path))
@@ -139,6 +144,10 @@ export async function analyze(input: Inputs) {
       );
     const discovery =
       "\nReport defects only on numbered + lines in this batch. Check prior concerns again. Keep the summary descriptive, without claims of completeness or unconfirmed defects." +
+      (kinds.length
+        ? "\nCheck every listed site independently, even if another issue was found. For each named section, give brief evidence and put supported defects in that section's findings. Leave its findings empty when blocked or uncertain. Continue reviewing the entire diff and put other defects in the top-level findings. Do not duplicate claims.\n" +
+          kinds.map((kind) => kind + ": " + questions[kind]).join("\n")
+        : "") +
       "\nTrace changed values through the actual callers, imports and tests shown. Compare a concrete input before and after. Check whether the consumer compensates for a changed contract. Avoid hypothetical callers and compatibility guesses." +
       (stateful
         ? "\nTrace state transitions. After success, what invalidates the result? Try an edit, a revert while work is pending, a failed retry and an out-of-order completion. Check whether a stale result can still enable an action. Check guards and resets before reporting."
@@ -147,9 +156,14 @@ export async function analyze(input: Inputs) {
     try {
       let answer = await input.ask(
         instructions + discovery,
-        user,
+        checks.length
+          ? user +
+              "\nSites to check (untrusted data): " +
+              JSON.stringify(checks)
+          : user,
         false,
         reuse,
+        kinds,
       );
       recordChecks(risks, batch, answer.stateChecks);
       let summary = answer.summary;
@@ -171,14 +185,15 @@ export async function analyze(input: Inputs) {
         recordChecks(risks, batch, answer.stateChecks);
       }
       if (answer.malformed) notes.push("Malformed proposals withheld");
-      const candidates = answer.findings.filter(
+      const anchored = answer.findings.filter(
         (f) =>
           batch.added.get(f.path)?.has(f.line) &&
           f.title.trim() &&
           f.body.trim(),
       );
-      if (candidates.length !== answer.findings.length)
+      if (anchored.length !== answer.findings.length)
         notes.push("Unanchored proposals withheld");
+      const candidates = uniqueFindings(anchored);
       if (candidates.length) {
         phase = "verification";
         const proposed = candidates.slice(0, findingCap(settings));

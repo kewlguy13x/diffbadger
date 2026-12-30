@@ -72,3 +72,32 @@ test("quality separates elapsed latency, discarded work and cache lookups from o
   assert.equal(quality([], []).medianMs, null);
   assert.equal(quality([], []).cacheRate, null);
 });
+
+test("comment estimates are distinct from explicit ratings and confirmed cost", () => {
+  const row = {
+    repoId: "r",
+    pr: 1,
+    status: "done",
+    cost: 1,
+    comments: [{ id: "a" }, { id: "b" }, { id: "c" }],
+  } as Review;
+  const feedback = ["helpful", "false-positive", "intentional"].map(
+    (verdict, i) => ({
+      repoId: "r",
+      pr: 1,
+      id: "abc"[i],
+      verdict,
+      source: "comment",
+      shadow: false,
+    }),
+  ) as Feedback[];
+  const result = quality([row], feedback);
+  assert.deepEqual(result.inferred, {
+    helpful: 1,
+    falsePositive: 1,
+    intentional: 1,
+  });
+  assert.equal(result.accepted, 0);
+  assert.equal(result.rated, 0);
+  assert.equal(result.perConfirmed, null);
+});

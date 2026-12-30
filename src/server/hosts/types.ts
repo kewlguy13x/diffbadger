@@ -79,6 +79,7 @@ export type InlineComment = {
 export type PublishState = {
   summaryCommentId?: string;
   summaryThreadId?: string; // Azure DevOps keeps comments in threads
+  inlineThreads?: Record<string, string>; // host root comment or thread ID to finding ID
   inlineKeys: string[]; // InlineComment.key values already posted
 };
 
@@ -88,8 +89,12 @@ export type PublishResult = PublishState & {
   rejected: string[];
 };
 
-// A pull request conversation comment found by polling.
+export type ThreadKind = "inline" | "conversation";
+
+// A pull request comment found by polling.
 export type PolledComment = {
+  threadId?: string;
+  threadKind?: ThreadKind;
   id: string; // stable per comment on its host
   pr: number;
   actor: string; // login (GitHub) or unique name (Azure DevOps)
@@ -151,6 +156,14 @@ export interface HostClient {
   ): Promise<{ name: string; bot: boolean; prs: number }[]>;
   // Top-level and second-level folders with file counts at the default branch.
   listFolders(repo: RepoRef): Promise<{ path: string; files: number }[]>;
+  // Recover host thread IDs for inline findings published before they were stored.
+  findingThreads(repo: RepoRef, pr: number): Promise<Record<string, string>>;
+  // Azure service hooks identify a reply's thread without its file context.
+  threadKind?(
+    repo: RepoRef,
+    pr: number,
+    id: string,
+  ): Promise<ThreadKind | null>;
   // Create or edit the one summary comment, then add inline comments not posted yet.
   publish(
     repo: RepoRef,
@@ -164,9 +177,9 @@ export interface HostClient {
   // asks for write access. Azure DevOps cannot check Git permissions with a
   // PAT, so any project member except a service identity may use them.
   hasWriteAccess(repo: RepoRef, user: string): Promise<boolean>;
-  // Conversation comments on the given open pull requests created at or after
+  // Conversation comments on the given pull requests created at or after
   // since (ISO time), oldest first, for polling mode where no webhooks arrive.
-  // Inline review comments and system messages are left out. The caller
+  // Include inline replies for feedback only. Exclude system messages. The caller
   // de-duplicates by id, so returning a comment twice is harmless. truncated
   // means more comments exist after the last one read; resumeAt is then the
   // creation time of that last comment, wanted or not, to continue from.
@@ -212,6 +225,10 @@ export type HostEvent = { deliveryId?: string } & (
     }
   | {
       kind: "comment";
+      threadId?: string;
+      threadKind?: ThreadKind;
+      createdAt?: string;
+      feedbackOnly?: boolean;
       connectionId: string;
       repoExternalId: string;
       pr: number;

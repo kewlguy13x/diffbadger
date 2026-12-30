@@ -105,7 +105,11 @@ test("manifest flow creates the App and installs it through redirects", async (t
     `${publicUrl}/api/github/manifest/callback`,
   );
   assert.equal(manifest.setup_url, `${publicUrl}/api/github/installed`);
-  assert.deepEqual(manifest.default_events, ["pull_request", "issue_comment"]);
+  assert.deepEqual(manifest.default_events, [
+    "pull_request",
+    "issue_comment",
+    "pull_request_review_comment",
+  ]);
   assert.equal(manifest.default_permissions.pull_requests, "write");
 
   const formUrl = manifestFormUrl(fake.webUrl, "state-123");
@@ -826,6 +830,10 @@ test("parses signed webhooks for every mapped event", async (t) => {
     if (!event) return null;
     // Each event carries the delivery ID GitHub sent with it.
     assert.equal(event.deliveryId, d.headers["x-github-delivery"]);
+    if (event.kind === "comment") {
+      assert.ok(event.createdAt);
+      delete event.createdAt;
+    }
     const { deliveryId: _id, ...rest } = event;
     return rest;
   });

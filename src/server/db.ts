@@ -686,7 +686,11 @@ export function openStore(file: string) {
 
     recordFeedback(f: Feedback) {
       run(
-        "INSERT OR REPLACE INTO feedback VALUES (?, ?, ?, ?, ?)",
+        `INSERT INTO feedback VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(repo_id, pr, issue, shadow) DO UPDATE SET json = excluded.json
+         WHERE json_extract(excluded.json, '$.source') IS NULL
+            OR (json_extract(feedback.json, '$.source') = 'comment'
+                AND json_extract(excluded.json, '$.at') > json_extract(feedback.json, '$.at'))`,
         f.repoId,
         f.pr,
         f.id,
@@ -695,9 +699,9 @@ export function openStore(file: string) {
       );
     },
     feedback: () =>
-      all("SELECT json FROM feedback ORDER BY rowid DESC").map(
-        (row) => JSON.parse(String(row.json)) as Feedback,
-      ),
+      all(
+        "SELECT json FROM feedback ORDER BY json_extract(json, '$.at') DESC, rowid DESC",
+      ).map((row) => JSON.parse(String(row.json)) as Feedback),
     // ---------- reviews and events ----------
     addReview(v: Review) {
       run(

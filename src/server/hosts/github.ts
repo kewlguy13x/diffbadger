@@ -103,6 +103,8 @@ type GhComment = {
   user: GhUser | null;
   created_at?: string;
   issue_url?: string;
+  pull_request_url?: string;
+  in_reply_to_id?: number;
 };
 type GhDelivery = {
   id: number;
@@ -517,8 +519,24 @@ export function createGitHubClient(config: GitHubAppConfig): HostClient {
     )?.id;
   }
 
+  async function findingThreads(repo: RepoRef, pr: number) {
+    const { path, auth } = locate(repo);
+    const comments = await paginate<GhComment>(
+      `${path}/pulls/${pr}/comments`,
+      auth,
+    );
+    const result: Record<string, string> = {};
+    for (const comment of comments) {
+      if (comment.user?.login !== botLogin || comment.in_reply_to_id) continue;
+      const key = FINDING_MARKER.exec(comment.body ?? "")?.[1];
+      if (key) result[comment.id] = key;
+    }
+    return result;
+  }
+
   return {
     host: "GitHub",
+    findingThreads,
 
     async listRepos() {
       const installations = await paginate<GhInstallation>(
@@ -770,25 +788,18 @@ export function createGitHubClient(config: GitHubAppConfig): HostClient {
       }
 
       const posted = new Set(prior.inlineKeys);
+      const inlineThreads = { ...prior.inlineThreads };
       const rejected: string[] = [];
       const pending = review.inline.filter((c) => !posted.has(c.key));
-      if (pending.length > 0) {
+      if (pending.length || (!prior.inlineThreads && prior.inlineKeys.length)) {
         // Recover keys posted by a publish whose state was never saved.
-        const existing = await paginate<GhComment>(
-          `${path}/pulls/${pull.number}/comments`,
-          auth,
-        );
-        for (const comment of existing) {
-          const key =
-            comment.user?.login === botLogin
-              ? FINDING_MARKER.exec(comment.body ?? "")?.[1]
-              : undefined;
-          if (key) posted.add(key);
-        }
+        const recovered = await findingThreads(repo, pull.number);
+        Object.assign(inlineThreads, recovered);
+        for (const key of Object.values(recovered)) posted.add(key);
       }
       for (const comment of pending) {
         if (posted.has(comment.key)) continue;
-        const reply = await request(
+        const reply = await request<GhComment>(
           "POST",
           `${path}/pulls/${pull.number}/comments`,
           auth,
@@ -804,12 +815,16 @@ export function createGitHubClient(config: GitHubAppConfig): HostClient {
           },
         );
         if (reply.status === 422) rejected.push(comment.key);
-        else posted.add(comment.key);
+        else {
+          posted.add(comment.key);
+          inlineThreads[reply.data.id] = comment.key;
+        }
       }
 
       const result: PublishResult = {
         summaryCommentId: String(summaryId),
         inlineKeys: [...posted],
+        inlineThreads,
         rejected,
       };
       if (prior.summaryThreadId) result.summaryThreadId = prior.summaryThreadId;
@@ -841,39 +856,53 @@ export function createGitHubClient(config: GitHubAppConfig): HostClient {
     async listComments(repo, since, prs) {
       const { path, auth } = locate(repo);
       const wanted = new Set(prs);
-      // One repo-wide call instead of one per pull request, oldest first.
-      // GitHub's since filters on updated_at, so edited old comments come
-      // back too; the caller filters by creation time and de-duplicates.
+      // The two repository feeds have independent page limits. Resume at
+      // the earlier cutoff so neither stream can skip the other's replies.
       const comments: PolledComment[] = [];
       let resumeAt: string | undefined;
-      let next: string | undefined = withPerPage(
-        `${path}/issues/comments?sort=created&direction=asc&since=${encodeURIComponent(since)}`,
-      );
-      let page = 0;
-      for (; next && page < MAX_PAGES; page++) {
-        const reply: GhReply<GhComment[]> = await request<GhComment[]>(
-          "GET",
-          next,
-          auth,
+      for (const feed of ["issues", "pulls"]) {
+        const inline = feed === "pulls";
+        let last = since;
+        let next: string | undefined = withPerPage(
+          `${path}/${feed}/comments?sort=created&direction=asc&since=${encodeURIComponent(since)}`,
         );
-        for (const c of reply.data) {
-          if (c.created_at) resumeAt = c.created_at;
-          const pr = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
-          if (!wanted.has(pr)) continue;
-          comments.push({
-            id: String(c.id),
-            pr,
-            actor: c.user?.login ?? "",
-            actorIsBot: c.user?.type === "Bot",
-            body: c.body ?? "",
-            createdAt: c.created_at ?? since,
-          });
+        for (let page = 0; next && page < MAX_PAGES; page++) {
+          const reply: GhReply<GhComment[]> = await request<GhComment[]>(
+            "GET",
+            next,
+            auth,
+          );
+          for (const c of reply.data) {
+            if (c.created_at) last = c.created_at;
+            if (inline && !c.in_reply_to_id) continue;
+            const url = inline ? c.pull_request_url : c.issue_url;
+            const pr = Number(
+              /\/(?:issues|pulls)\/(\d+)$/.exec(url ?? "")?.[1],
+            );
+            if (!wanted.has(pr)) continue;
+            comments.push({
+              id: inline ? "review:" + c.id : String(c.id),
+              ...(inline
+                ? { threadId: String(c.in_reply_to_id), threadKind: "inline" }
+                : {}),
+              pr,
+              actor: c.user?.login ?? "",
+              actorIsBot: c.user?.type === "Bot",
+              body: c.body ?? "",
+              createdAt: c.created_at ?? since,
+            });
+          }
+          next = nextLink(reply.headers.get("link"));
+          if (next && new URL(next).origin !== new URL(apiUrl).origin)
+            throw new HostError(0, "GitHub sent a next page on another host");
         }
-        next = nextLink(reply.headers.get("link"));
-        if (next && new URL(next).origin !== new URL(apiUrl).origin)
-          throw new HostError(0, "GitHub sent a next page on another host");
+        if (next && (!resumeAt || Date.parse(last) < Date.parse(resumeAt)))
+          resumeAt = last;
       }
-      return next
+      comments.sort(
+        (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+      );
+      return resumeAt
         ? { comments, truncated: true, resumeAt }
         : { comments, truncated: false };
     },
@@ -939,7 +968,7 @@ type WebhookPayload = {
   label?: { name?: string };
   pull_request?: { number?: number };
   issue?: { number?: number; pull_request?: unknown };
-  comment?: { body?: string };
+  comment?: { body?: string; in_reply_to_id?: number; created_at?: string };
   repository?: { id?: number };
   sender?: { login?: string; type?: string };
 };
@@ -997,6 +1026,25 @@ export function parseGitHubWebhook(
     return result;
   }
 
+  if (event === "pull_request_review_comment") {
+    const pr = payload.pull_request?.number;
+    const parent = payload.comment?.in_reply_to_id;
+    if (payload.action !== "created" || !pr || !parent) return null;
+    return {
+      kind: "comment",
+      connectionId,
+      repoExternalId,
+      pr,
+      actor,
+      actorIsBot: payload.sender?.type === "Bot",
+      threadId: String(parent),
+      threadKind: "inline",
+      createdAt: payload.comment?.created_at,
+      body: payload.comment?.body ?? "",
+      ...deliveryId,
+    };
+  }
+
   if (event === "issue_comment") {
     const pr = payload.issue?.number;
     if (
@@ -1013,6 +1061,9 @@ export function parseGitHubWebhook(
       actor,
       actorIsBot: payload.sender?.type === "Bot",
       body: payload.comment?.body ?? "",
+      ...(payload.comment?.created_at
+        ? { createdAt: payload.comment.created_at }
+        : {}),
       ...deliveryId,
     };
   }
@@ -1046,7 +1097,15 @@ export function githubManifest(
       issues: "write",
       metadata: "read",
     },
-    ...(webhooks ? { default_events: ["pull_request", "issue_comment"] } : {}),
+    ...(webhooks
+      ? {
+          default_events: [
+            "pull_request",
+            "issue_comment",
+            "pull_request_review_comment",
+          ],
+        }
+      : {}),
   };
 }
 

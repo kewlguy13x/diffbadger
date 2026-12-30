@@ -852,6 +852,7 @@ export function createService(opts: {
                 summaryCommentId: published.summaryCommentId,
                 summaryThreadId: published.summaryThreadId,
                 inlineKeys: published.inlineKeys,
+                inlineThreads: published.inlineThreads,
               },
         },
         job.shadow,

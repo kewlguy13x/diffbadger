@@ -475,3 +475,83 @@ test("a clean targeted search preserves the original batch summary and does not 
   assert.equal(result.summary, "Changes state and count");
   assert.deepEqual(result.raw, []);
 });
+
+test("nearby edits keep a unique open finding without inferring fixes or copying dismissals", () => {
+  const first: Finding = {
+    ...finding,
+    posted: "inline",
+    title: "A standing save error hides the new upload refusal",
+  };
+  const reported = file(first.path, ["showAlert(saveState.error || error);"]);
+  const check = (
+    prior: Memory,
+    changed: ChangedFile,
+    findings: Finding[],
+    partial = false,
+  ) =>
+    reconcile(
+      prior,
+      findings,
+      planBatches([changed], settings, 4000).batches[0],
+      [changed],
+      partial,
+    );
+  const old = { ...memory, issues: check(memory, reported, [first]).issues };
+  const next = {
+    ...first,
+    line: 17,
+    title: "A standing save error still hides the upload refusal",
+  };
+  const moved = file(first.path, [
+    ...Array<string>(16).fill("// moved"),
+    "showAlert(saveState.error || error, title);",
+  ]);
+  const repeat = check(old, moved, [next]);
+  assert.equal(repeat.findings[0].state, "existing");
+  assert.equal(repeat.findings[0].id, old.issues[0].id);
+  assert.equal(repeat.issues.length, 1);
+  assert.deepEqual(repeat.progress, []);
+  assert.equal(check(old, moved, [next], true).findings[0].state, "new");
+  assert.equal(
+    check(old, moved, [{ ...next, title: "The new upload is rejected" }])
+      .findings[0].state,
+    "new",
+  );
+  assert.equal(
+    check(old, file(first.path, ["if (failed) retry();"]), [first]).findings[0]
+      .state,
+    "new",
+  );
+  const opposite = {
+    ...next,
+    title: "Standing save error never hides upload refusal",
+  };
+  assert.equal(check(old, moved, [opposite]).findings[0].state, "new");
+  const ambiguous = file(first.path, [
+    "showAlert(saveState.error || error, left);",
+    "showAlert(saveState.error || error, right);",
+  ]);
+  assert.deepEqual(
+    check(old, ambiguous, [first, { ...first, line: 2 }]).findings.map(
+      (f) => f.state,
+    ),
+    ["new", "new"],
+  );
+  const originalStillPresent = file(first.path, [
+    "showAlert(saveState.error || error);",
+    "showAlert(saveState.error || error, title);",
+  ]);
+  assert.equal(
+    check(old, originalStillPresent, [{ ...first, line: 2 }]).findings[0].state,
+    "new",
+  );
+  const restored = check(
+    { ...memory, issues: repeat.issues },
+    originalStillPresent,
+    [first, { ...next, line: 2 }],
+  );
+  assert.notEqual(restored.findings[0].id, restored.findings[1].id);
+  assert.equal(restored.findings[1].id, old.issues[0].id);
+  old.issues[0].status = "dismissed";
+  assert.equal(check(old, moved, [next]).findings[0].state, "new");
+});

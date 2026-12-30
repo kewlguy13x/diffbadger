@@ -1,8 +1,9 @@
 // Comment commands: @diffbadger review, pause, dismiss, feedback, questions
 // and the rest. Each needs write access on the pull request.
-import type { HostEvent } from "./hosts/types.ts";
+import type { HostEvent, ThreadKind } from "./hosts/types.ts";
 import type { Feedback } from "../shared/types.ts";
 import { parseCommand } from "../shared/triggers.ts";
+import { inferFeedback } from "./commentFeedback.ts";
 import { mask } from "./insights.ts";
 import {
   mayPublish,
@@ -39,8 +40,32 @@ export async function handleComment(
   // Our own summaries and findings come back as comment events, posted
   // under the token owner's name on Azure DevOps.
   if (event.body.includes("<!-- diffbadger:")) return;
-  const command = parseCommand(event.body);
-  if (!command) return;
+  // Azure service hooks omit the file context. Only a known conversation
+  // can run commands, even when a file thread belongs to another reviewer.
+  if (event.threadId && !event.threadKind) {
+    const { publish } = store.pull(repo.id, event.pr);
+    const id = event.threadId;
+    let kind: ThreadKind;
+    if (id === publish.summaryThreadId) kind = "conversation";
+    else if (publish.inlineThreads?.[id]) kind = "inline";
+    else {
+      const client = ctx.clientFor(repo.connectionId);
+      const resolved = await client.threadKind?.(
+        ctx.refFor(repo),
+        event.pr,
+        id,
+      );
+      if (!resolved || !stillCurrent(store, repo)) return;
+      kind = resolved;
+    }
+    event = { ...event, threadKind: kind };
+  }
+  // Inline replies and comments seen only after merge cannot issue commands.
+  const command =
+    event.threadKind === "inline" || event.feedbackOnly
+      ? null
+      : parseCommand(event.body);
+  if (!command) return inferFeedback(ctx, repo, event);
   const { action, id, note } = splitCommand(command);
   const client = ctx.clientFor(repo.connectionId);
   const ref = ctx.refFor(repo);

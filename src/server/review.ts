@@ -314,6 +314,12 @@ export function inlineBody(f: Finding, settings: Settings) {
     .join("\n\n");
 }
 
+export function claim(title: string) {
+  return (title.toLowerCase().match(/[\p{L}\p{N}_]+|[!<>=&|]+/gu) ?? [])
+    .filter((word) => !/^(a|an|the|still|again)$/.test(word))
+    .join(" ");
+}
+
 // Keep findings at or above the minimum severity on added lines of reviewed
 // files, most severe first, and decide which go inline. Extra ones go to the
 // summary.
@@ -326,17 +332,18 @@ export function placeFindings(
   const floor = SEVERITIES.indexOf(settings.minSeverity);
   const seen = new Set<string>();
   const kept = raw
+    .slice()
+    .sort(
+      (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
+    )
     .filter((f) => SEVERITIES.indexOf(f.severity) >= floor)
     .filter((f) => plan.added.get(f.path)?.has(f.line))
     .filter((f) => {
-      const key = findingKey(f) + ":" + f.line;
+      const key = JSON.stringify([f.path, f.line, claim(f.title) || f.title]);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     })
-    .sort(
-      (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
-    )
     .slice(0, findingCap(settings));
   const inlineAllowed = !summaryOnly && settings.commentMode !== "summary";
   let inline = 0;

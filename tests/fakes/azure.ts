@@ -491,7 +491,14 @@ export async function startFakeAzure(options: FakeAzureOptions = {}) {
 
   async function emitComment(pull: FakePull, comment: FakeComment) {
     const resource = {
-      comment: { ...comment, _links: {} },
+      comment: {
+        ...comment,
+        _links: {
+          self: {
+            href: `https://example.test/pullRequests/${pull.id}/threads/${pull.threads.find((t) => t.comments.includes(comment))!.id}/comments/${comment.id}`,
+          },
+        },
+      },
       pullRequest: pullResource(pull),
     };
     const text = `${comment.author.displayName} has commented on a pull request`;
@@ -901,6 +908,11 @@ export async function startFakeAzure(options: FakeAzureOptions = {}) {
     }
     if (method === "GET" && restIs("pullrequests", "*", "threads")) {
       return [200, { count: pull.threads.length, value: pull.threads }];
+    }
+    if (method === "GET" && restIs("pullrequests", "*", "threads", "*")) {
+      const thread = pull.threads.find((t) => t.id === Number(rest[3]));
+      if (!thread) throw new ApiError(404, "Thread not found");
+      return [200, thread];
     }
     if (method === "POST" && restIs("pullrequests", "*", "threads"))
       return [200, await postThread(pull, body)];
@@ -1502,6 +1514,24 @@ export async function startFakeAzure(options: FakeAzureOptions = {}) {
     addLabel,
     removeLabel,
     comment,
+    async replyToThread(
+      pr: number,
+      thread: FakeThread,
+      author: FakeIdentity,
+      content: string,
+    ) {
+      const reply = {
+        ...thread.comments[0],
+        author,
+        content,
+        parentCommentId: 1,
+        id: thread.comments.length + 1,
+        publishedDate: now(),
+      };
+      thread.comments.push(reply);
+      await emitComment(getPull(pr), reply);
+      return reply;
+    },
     complete,
     abandon,
     failDeliveries,

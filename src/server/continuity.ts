@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Finding, Progress } from "../shared/types.ts";
 import type { ChangedFile } from "./hosts/types.ts";
-import type { Batch } from "./review.ts";
+import { claim, type Batch } from "./review.ts";
 import { mask } from "./insights.ts";
 
 type Issue = {
@@ -10,6 +10,7 @@ type Issue = {
   line: number;
   title: string;
   anchor: string;
+  symbols?: string[];
   occurrence: number;
   copies: number;
   status: "open" | "fixed" | "dismissed";
@@ -23,6 +24,40 @@ export type Memory = {
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex").slice(0, 16);
 const anchor = (code: string) => digest(code.trim());
+
+// A small edit can change the line digest without changing the problem.
+// Keep bounded evidence for comparison without storing the source line.
+function symbols(code: string) {
+  const names = code.match(/[a-zA-Z_$][\w$]{2,}/g) ?? [];
+  return [...new Set(names)]
+    .filter(
+      (name) =>
+        !/^(return|const|let|var|true|false|null|undefined|function|async|await|class|this|else|new)$/.test(
+          name,
+        ),
+    )
+    .slice(0, 24)
+    .map(digest);
+}
+
+// One extra descriptive word in a long title is weak evidence. Require
+// the remaining words in order and keep changes in polarity distinct.
+function sameClaim(a: string, b: string) {
+  if (a === b) return !!a;
+  const left = a.split(" ");
+  const right = b.split(" ");
+  const [short, long] =
+    left.length < right.length ? [left, right] : [right, left];
+  if (short.length < 5 || long.length !== short.length + 1) return false;
+  const extra = long.findIndex((word, i) => short[i] !== word);
+  if (
+    /^(?:no|not|never|without|only|cannot|can|fails|missing|before|after|except)$/.test(
+      long[extra],
+    )
+  )
+    return false;
+  return short.every((word, i) => word === long[i < extra ? i : i + 1]);
+}
 
 // An incremental push can change code a previous finding relied on. Re-read
 // the original PR patch for affected files, not just the tip-to-tip delta.
@@ -100,7 +135,13 @@ export function reconcile(
     const hash = anchor(code);
     const lines = current.get(f.path)!.get(hash)!;
     return [
-      { f, hash, occurrence: lines.indexOf(f.line), copies: lines.length },
+      {
+        f,
+        hash,
+        symbols: symbols(code),
+        occurrence: lines.indexOf(f.line),
+        copies: lines.length,
+      },
     ];
   });
   // Match equal source in source order even after a block moves. If an
@@ -128,12 +169,50 @@ export function reconcile(
     matched.add(matches[0].id);
   }
 
+  // After exact matches, allow a replacement line only when both sides
+  // have a single plausible match. Never transfer a dismissal by similarity.
+  if (!partial) {
+    const possible = new Map<(typeof located)[number], Issue[]>();
+    const counts = new Map<Issue, number>();
+    for (const c of located) {
+      if (priors.has(c) || c.copies !== 1) continue;
+      const title = claim(c.f.title);
+      const matches = issues.filter((i) => {
+        if (
+          matched.has(i.id) ||
+          i.status !== "open" ||
+          i.path !== c.f.path ||
+          i.copies !== 1 ||
+          !i.symbols ||
+          current.get(i.path)?.has(i.anchor) ||
+          Math.abs(i.line - c.f.line) > 40 ||
+          !sameClaim(claim(i.title), title)
+        )
+          return false;
+        const common = i.symbols.filter((s) => c.symbols.includes(s)).length;
+        return (
+          common >= 2 &&
+          common >= 0.6 * Math.min(i.symbols.length, c.symbols.length)
+        );
+      });
+      possible.set(c, matches);
+      for (const i of matches) counts.set(i, (counts.get(i) ?? 0) + 1);
+    }
+    for (const [c, matches] of possible)
+      if (matches.length === 1 && counts.get(matches[0]) === 1)
+        priors.set(c, matches[0]);
+  }
+
+  const used = new Set(issues.map((i) => i.id));
   for (const c of located) {
     const { f, hash, occurrence, copies } = c;
     const prior = priors.get(c);
-    const id =
-      prior?.id ??
-      digest(JSON.stringify([f.path, hash, occurrence, copies, f.title]));
+    // After a move the original source can be added back alongside the
+    // moved line. Its deterministic ID still belongs to the earlier issue.
+    const seed = JSON.stringify([f.path, hash, occurrence, copies, f.title]);
+    let id = prior?.id ?? digest(seed);
+    for (let n = 1; !prior && used.has(id); n++) id = digest(seed + ":" + n);
+    used.add(id);
     matched.add(id);
     if (prior?.status === "dismissed") {
       prior.line = f.line;
@@ -150,6 +229,7 @@ export function reconcile(
       line: f.line,
       title: f.title,
       anchor: hash,
+      symbols: c.symbols,
       occurrence,
       copies,
       status: "open",

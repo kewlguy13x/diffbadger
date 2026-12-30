@@ -856,6 +856,7 @@ function ReviewControls({
           >
             <strong>
               #{f.pr} · {f.verdict}
+              {f.source === "comment" ? " (inferred from PR comment)" : ""}
             </strong>{" "}
             · {f.actor} · {f.path} · {f.title} {f.shadow ? "(shadow)" : ""}
             <br />

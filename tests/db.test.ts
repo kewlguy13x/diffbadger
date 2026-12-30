@@ -463,3 +463,35 @@ test("removing a repository drops its polling notes", (t) => {
   s.deleteMeta("poll:r2");
   assert.equal(s.getMeta("poll:r2"), null);
 });
+
+test("newest comment wins until an explicit rating replaces it", (t) => {
+  const s = store(t);
+  const comment = {
+    repoId: "r",
+    pr: 1,
+    id: "issue",
+    shadow: false,
+    source: "comment",
+    actor: "dev",
+    note: "",
+    title: "Issue",
+    path: "file.ts",
+    at: "2026-01-02T00:00:00.000Z",
+    verdict: "helpful",
+  } as const;
+  s.recordFeedback(comment);
+  s.recordFeedback({
+    ...comment,
+    verdict: "intentional",
+    at: "2026-01-01T00:00:00.000Z",
+  });
+  assert.deepEqual(s.feedback(), [comment]);
+  s.recordFeedback({
+    ...comment,
+    source: undefined,
+    verdict: "false-positive",
+  });
+  s.recordFeedback({ ...comment, at: "2026-01-03T00:00:00.000Z" });
+  assert.equal(s.feedback().length, 1);
+  assert.equal(s.feedback()[0].verdict, "false-positive");
+});

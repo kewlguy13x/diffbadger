@@ -1,4 +1,4 @@
-import { source, testPath } from "./insights.ts";
+import { isTestPath, source } from "./insights.ts";
 import type { Batch } from "./review.ts";
 
 // Only these fixed questions can reach the instructions or the response schema.
@@ -54,34 +54,88 @@ function refreshGuard(lines: Map<number, string>, line: number) {
   }
 }
 
+// Look only inside the declared body. Keep the same 16-line search window
+// and stop at a gap in the patch, even if a closing brace is missing.
+function orderingGate(
+  lines: Map<number, string>,
+  added: Map<number, string>,
+  start: number,
+  column: number,
+) {
+  const rows = [];
+  for (let i = start; i <= start + 16 && lines.has(i); i++)
+    rows.push(lines.get(i)!);
+  const text = rows.join("\n").slice(column);
+  const signature = text.startsWith("(")
+    ? /^\((?:[^()]|\([^()]*\))*\)\s*(?::[^;{}]+)?(?=\{)/.exec(text)
+    : /^=\s*(?:async\s+)?(?:\((?:[^()]|\([^()]*\))*\)|\w+)\s*(?::[^;={}]+)?=>\s*/.exec(
+        text,
+      );
+  if (!signature) return;
+  const body = text.slice(signature[0].length);
+  const first = start + signature[0].split("\n").length - 1;
+  const block = body.startsWith("{");
+  let depth = 0;
+  for (const [offset, row] of body.split("\n").entries()) {
+    let end = row.length;
+    for (const match of row.matchAll(/[{}();]/g)) {
+      const token = match[0];
+      if (token === "{" || token === "(") depth++;
+      if (token === "}" || token === ")") depth--;
+      if (depth < 0 || (depth === 0 && (block || token === ";"))) {
+        end = match.index;
+        break;
+      }
+    }
+    const code = row.slice(0, end);
+    const line = first + offset;
+    if (added.has(line) && timeField.test(code) && /(?<!=)[<>]/.test(code))
+      return line;
+    if (end < row.length || (!block && depth === 0)) break;
+  }
+}
+
 // Prefer the policy shared by the most callers. A local stale-response guard
 // earlier in the diff should not crowd out a merge used by several actions.
 function orderingSite(lines: Map<number, string>, added: Map<number, string>) {
   const calls = new Map<string, number[]>();
-  const gates = [];
-  let owner: { name: string; start: number } | undefined;
+  const gates = new Map<number, { name: string; start: number }>();
+  const codeLines = new Map<number, string>();
   for (const [line, code] of lines) {
-    if (!lines.has(line - 1)) owner = undefined;
-    if (comment.test(code)) continue;
-    const name = code.match(/\bfunction\s+(\w{1,128})\s*\(/)?.[1];
-    if (name) owner = { name, start: line };
+    // Braces and apparent calls in quoted text are not part of the body.
+    codeLines.set(
+      line,
+      comment.test(code)
+        ? ""
+        : code.replace(
+            /\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$/g,
+            " ",
+          ),
+    );
+  }
+  for (const [line, code] of codeLines) {
+    const declaration =
+      /\b(function|const|let|var)\s+(\w{1,128})\s*(?=[(=])/.exec(code);
     for (const [, callee] of code.matchAll(/\b(\w{1,128})\s*\(/g)) {
-      if (callee === name) continue;
+      if (declaration?.[1] === "function" && callee === declaration[2])
+        continue;
       const sites = calls.get(callee) ?? [];
       if (sites.length < 6 && sites.at(-1) !== line) sites.push(line);
       calls.set(callee, sites);
     }
-    if (
-      owner &&
-      line - owner.start <= 16 &&
-      added.has(line) &&
-      timeField.test(code) &&
-      /(?<!=)[<>]/.test(code)
-    )
-      gates.push({ line, ...owner });
+    if (declaration) {
+      const gate = orderingGate(
+        codeLines,
+        added,
+        line,
+        declaration.index + declaration[0].length,
+      );
+      // The innermost declaration owns a comparison in a nested function.
+      if (gate) gates.set(gate, { name: declaration[2], start: line });
+    }
   }
   let best: { line: number; related: number[] } | undefined;
-  for (const { line, name, start } of gates) {
+  for (const [line, { name, start }] of gates) {
     const sites = calls.get(name);
     if (sites && (!best || sites.length + 1 > best.related.length))
       best = { line, related: [start, ...sites] };
@@ -109,7 +163,7 @@ export function reviewChecks(batch: Batch) {
   const checks: ReviewCheck[] = [];
   for (const [path, added] of batch.added) {
     if (
-      testPath.test(path) ||
+      isTestPath(path) ||
       !(source.test(path) || /\.(sql|sh|ps1)$/i.test(path))
     )
       continue;

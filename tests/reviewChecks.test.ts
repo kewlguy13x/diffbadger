@@ -62,15 +62,18 @@ test("focused questions point to the changed guard, its inputs and callers, even
   assert.deepEqual(findings, []);
 });
 
-test("refresh guard gets masked target read and write excerpts outside the patch and the first eight paths", async () => {
+test("refresh excerpts follow the guard across a large shift and stay masked beyond the first eight paths", async () => {
   const path = "edit.tsx";
   const old = [
+    ...Array(10).fill("// before form"),
     "const read = () => fetch(address);",
     "const password = 'fictional-value';",
     ...Array(14).fill("// unchanged"),
     "useEffect(reload, [address, layout]);",
     ...Array(18).fill("// unchanged"),
     "const write = () => fetch(address, {method:'PATCH'});",
+    ...Array(78).fill("// unrelated"),
+    "const unrelated = () => fetch(other);",
   ].join("\n");
   const { prompts, reads } = await replay(
     [
@@ -80,20 +83,144 @@ test("refresh guard gets masked target read and write excerpts outside the patch
       change(
         path,
         old,
-        old.replace("useEffect(reload, [address, layout]);", refresh),
+        "// inserted\n".repeat(100) +
+          old.replace("useEffect(reload, [address, layout]);", refresh),
       ),
     ],
     { [path]: old },
   );
   assert.deepEqual(reads, [path]);
   const { user, system } = prompts[0];
-  assert.match(user, /const read =/);
-  assert.match(user, /const write =/);
-  assert.doesNotMatch(user, /fictional-value/);
+  assert.equal(user.match(/"revision":"PR head"/g)?.length, 2);
+  assert.match(user, /111 \| const read =/);
+  assert.match(user, /149 \| const write =/);
+  assert.doesNotMatch(user, /fictional-value|const unrelated/);
   assert.doesNotMatch(
     system,
     /const read|const write|edit\.tsx|fictional-value/,
   );
+});
+
+test("a rename from a sensitive path cannot supply PR head request excerpts", async () => {
+  const before = [
+    "fetch(privateAddress);",
+    ...Array(10).fill("// unchanged"),
+    "useEffect(reload, [address, layout]);",
+  ].join("\n");
+  const after = before.replace(
+    "useEffect(reload, [address, layout]);",
+    refresh,
+  );
+  const { prompts } = await replay(
+    [
+      {
+        ...change("edit.tsx", before, after),
+        status: "renamed",
+        previousPath: "secrets.tsx",
+      },
+    ],
+    { "secrets.tsx": before },
+  );
+  assert.equal(sites(prompts[0].user)[0].kind, "refresh");
+  assert.doesNotMatch(prompts[0].user, /privateAddress/);
+});
+
+test("production names ending in lowercase test keep their checks while test files stay excluded", async () => {
+  const production = ["src/latest.ts", "contest.js", "attest.sql"];
+  const fixtures = [
+    "InvoiceTest.ts",
+    "InvoiceTests.cs",
+    "file.test.js",
+    "job_test.py",
+    "test.ts",
+    "specs/job.js",
+  ];
+  const check = (paths: string[]) =>
+    replay(
+      paths.map((path) => change(path, undefined, cleanup)),
+      {},
+    );
+  const { prompts } = await check(production);
+  assert.deepEqual(
+    sites(prompts[0].user)
+      .map((s) => s.path)
+      .sort(),
+    production.sort(),
+  );
+  assert.doesNotMatch(
+    (await check(fixtures)).prompts[0].user,
+    /Sites to check/,
+  );
+});
+
+test("timestamp comparisons in arrow functions point to the right callers", async () => {
+  for (const [declaration, line] of [
+    ["const merge = (a, b) => a.updatedAt > b.updatedAt ? a : b;", 4],
+    [
+      "const merge = (a: Row, b: Row): Row => {\n  if (!b) { return a; }\n  return a.updatedAt > b.updatedAt ? a : b;\n};",
+      6,
+    ],
+    ["const merge = (a, b) =>\n  a.updatedAt > b.updatedAt ? a : b;", 5],
+    [
+      "const merge = (a, b = latest()) => a.updatedAt > b.updatedAt ? a : b;",
+      4,
+    ],
+  ] as const) {
+    const code = [
+      "function previous() { return 1; }",
+      "previous();",
+      "apply(merge(current, await approve()));",
+      declaration,
+      "function later() { return 2; }",
+      "apply(merge(current, await cancel()));",
+    ].join("\n");
+    const { prompts } = await replay([change("store.ts", undefined, code)], {});
+    assert.deepEqual(sites(prompts[0].user), [
+      {
+        kind: "ordering",
+        path: "store.ts",
+        line,
+        related: [4, 3, code.split("\n").length],
+      },
+    ]);
+  }
+});
+
+test("a nested arrow comparator belongs to its own callers", async () => {
+  const code = [
+    "function setup() {",
+    "  const merge = (",
+    "    a: Row, b: Row,",
+    "  ) => {",
+    "    log('}'); // }",
+    "    return a.updatedAt > b.updatedAt ? a : b;",
+    "  };",
+    "  return merge(row, saved);",
+    "}",
+    "setup();",
+    "setup();",
+  ].join("\n");
+  const { prompts } = await replay([change("store.ts", undefined, code)], {});
+  assert.deepEqual(sites(prompts[0].user), [
+    { kind: "ordering", path: "store.ts", line: 6, related: [2, 8] },
+  ]);
+});
+
+test("comparisons outside a completed function do not inherit its callers", async () => {
+  for (const declaration of [
+    "function read() { return row; }",
+    "function read() {\n  return { item: row };\n}",
+    "const read = () => row;",
+    "const read = () => { return row; };",
+  ]) {
+    const code = [
+      declaration,
+      "const row = read();",
+      "const fresh = row.updatedAt > last;",
+    ].join("\n");
+    const { prompts } = await replay([change("store.ts", undefined, code)], {});
+    assert.doesNotMatch(prompts[0].user, /Sites to check/, declaration);
+  }
 });
 
 test("ordinary changes, full keys, test fixtures and ignored or removed code need no focused section", async () => {

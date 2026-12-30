@@ -4,8 +4,14 @@ export const source =
   /\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|rb|php|swift|kt|cpp|h|c)$/i;
 import { ignoreMatcher, type Batch } from "./review.ts";
 
-export const testPath =
-  /(^|\/)(__tests__|tests?|specs?)\/|(^|\/)test_|[._](test|spec)\.|Tests?\.[^.]+$/i;
+export function isTestPath(path: string) {
+  // Keep camel-case test suffixes distinct from words like "latest".
+  return (
+    /(^|\/)(__tests__|tests?|specs?)\/|(^|\/)test_|(^|[\/._-])(tests?|spec)\./i.test(
+      path,
+    ) || /Tests?\.[^./]+$/.test(path)
+  );
+}
 // A secret-looking name, also inside a longer one such as AWS_SECRET_ACCESS_KEY
 // or DB_PASSWORD, and the = or : after it. The prefix is bounded, so a long
 // line like a-a-a-... cannot make the match quadratic.
@@ -185,7 +191,7 @@ export function inspect(files: ChangedFile[], settings: Settings): Insights {
     const flag = (reason: string) => {
       if (signals.length < 30) signals.push({ path, reason });
     };
-    if (source.test(path) && testPath.test(path))
+    if (source.test(path) && isTestPath(path))
       tested ||= additions > 0 && status !== "removed";
     else if (source.test(path) && additions) code = true;
     if (
@@ -209,7 +215,7 @@ export function inspect(files: ChangedFile[], settings: Settings): Insights {
     if (
       transitions.length < 30 &&
       /\.[cm]?[jt]sx?$/.test(path) &&
-      !testPath.test(path) &&
+      !isTestPath(path) &&
       patch.includes("useState")
     ) {
       const stateReuse = reuseRisk(lines);

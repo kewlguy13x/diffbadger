@@ -36,6 +36,24 @@ test("risk hints use added lines, respect ignores and never repeat credential va
     /example-only/,
   );
 });
+test("a production name ending in test cannot fill the test gap", () => {
+  const files = [file("src/latest.ts"), file("contest.js")];
+  assert.equal(inspect(files, settings).testGap, true);
+  for (const path of [
+    "test.ts",
+    "billing.test.ts",
+    "job_test.py",
+    "OrderTest.java",
+    "OrderTests.cs",
+  ]) {
+    assert.equal(
+      inspect([...files, file(path)], settings).testGap,
+      false,
+      path,
+    );
+  }
+});
+
 test("only agreed replacements anchored to exact source become native suggestions", async () => {
   const plan = planBatches([file("a.ts")], settings, 1000).batches[0];
   for (const [fix, head, allowed] of [

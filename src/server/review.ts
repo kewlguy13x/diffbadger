@@ -320,6 +320,23 @@ export function claim(title: string) {
     .join(" ");
 }
 
+// The general review and a focused check may propose the same issue.
+// Count it once against both the verification and publication limits.
+export function uniqueFindings(raw: RawFinding[]) {
+  const seen = new Set<string>();
+  return raw
+    .slice()
+    .sort(
+      (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
+    )
+    .filter((f) => {
+      const key = JSON.stringify([f.path, f.line, claim(f.title) || f.title]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
 // Keep findings at or above the minimum severity on added lines of reviewed
 // files, most severe first, and decide which go inline. Extra ones go to the
 // summary.
@@ -330,20 +347,9 @@ export function placeFindings(
   summaryOnly: boolean,
 ): Finding[] {
   const floor = SEVERITIES.indexOf(settings.minSeverity);
-  const seen = new Set<string>();
-  const kept = raw
-    .slice()
-    .sort(
-      (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
-    )
+  const kept = uniqueFindings(raw)
     .filter((f) => SEVERITIES.indexOf(f.severity) >= floor)
     .filter((f) => plan.added.get(f.path)?.has(f.line))
-    .filter((f) => {
-      const key = JSON.stringify([f.path, f.line, claim(f.title) || f.title]);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
     .slice(0, findingCap(settings));
   const inlineAllowed = !summaryOnly && settings.commentMode !== "summary";
   let inline = 0;

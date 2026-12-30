@@ -124,9 +124,11 @@ DiffBadger looks at the riskiest changes first, double-checks potential findings
 <details>
 <summary>What goes into a review?</summary>
 
-DiffBadger can send the model short excerpts of related code and tests from the target branch. Trusted review instructions can also name files to compare at the latest commit on the pull request.
+DiffBadger can send the model short excerpts of related code and tests from the target branch. It uses the latest commit on the pull request to look for nearby requests when a form skips a reload and to compare files named by trusted review instructions.
 
-A review covers up to four batches of changes. DiffBadger can take another look at a complex batch that appeared clean. A review uses up to eight model calls before retries or compatibility fallbacks.
+A review covers up to four batches of changes. When DiffBadger spots a risky pattern, it asks the model to check it separately during the first pass. These checks cover database cleanup that selects targets dynamically, skipped form reloads, variable shadowing in syntax tree visitors, and timestamp comparisons that can hide successful updates.
+
+The questions add some tokens to matching reviews. They share the existing review calls. DiffBadger verifies proposed findings before posting them. It can also take another look at a complex batch that appeared clean. A review uses up to eight model calls before retries or compatibility fallbacks.
 
 </details>
 

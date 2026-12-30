@@ -8,6 +8,7 @@ import type {
   Usage,
 } from "../shared/types.ts";
 import { SEVERITIES } from "../shared/types.ts";
+import type { CheckKind } from "./reviewChecks.ts";
 
 export type ModelRoute = {
   kind: ProviderKind;
@@ -134,6 +135,34 @@ const STATE_SCHEMA = {
     },
   },
 };
+
+// Give each relevant question a required answer before the general review.
+// Keep the usual wire format for other diffs, questions and verification.
+function reviewSchema(checkState: boolean, checks: CheckKind[]) {
+  const base = checkState ? STATE_SCHEMA : REVIEW_SCHEMA;
+  if (!checks.length) return base;
+  const section = {
+    type: "object",
+    additionalProperties: false,
+    required: ["evidence", "findings"],
+    properties: {
+      evidence: {
+        type: "string",
+        description:
+          "Briefly cite the failing case, blocking guard or missing evidence at the listed sites.",
+      },
+      findings: REVIEW_SCHEMA.properties.findings,
+    },
+  };
+  return {
+    ...base,
+    required: [...checks, ...base.required],
+    properties: {
+      ...Object.fromEntries(checks.map((kind) => [kind, section])),
+      ...base.properties,
+    },
+  };
+}
 
 const base = (route: ModelRoute, urls: Urls) =>
   (route.kind === "Anthropic"
@@ -291,20 +320,41 @@ export async function testRoute(
 }
 
 // Accept only answers with the expected shape; drop malformed findings.
-export function cleanAnswer(raw: unknown): {
+export function cleanAnswer(
+  raw: unknown,
+  checks: CheckKind[] = [],
+): {
   stateChecks?: StateCheck[];
   summary: string;
   findings: RawFinding[];
   malformed?: boolean;
 } {
-  const value = raw as {
+  const value = raw as Partial<
+    Record<CheckKind, { evidence?: unknown; findings?: unknown }>
+  > & {
     summary?: unknown;
     findings?: unknown;
     stateChecks?: unknown;
   };
   if (!value || typeof value !== "object" || !Array.isArray(value.findings))
     throw new ModelError("The model's answer was not a review", 0, true, true);
-  const findings = value.findings.flatMap((f): RawFinding[] => {
+  // Only solicit these sections during discovery. A verifier cannot confirm
+  // a proposal through them. Discard evidence before storing or posting.
+  const proposals = value.findings.slice();
+  let incomplete = false;
+  for (const kind of checks) {
+    const section = value[kind];
+    if (
+      typeof section?.evidence !== "string" ||
+      !section.evidence.trim() ||
+      !Array.isArray(section.findings)
+    ) {
+      incomplete = true;
+      continue;
+    }
+    for (const finding of section.findings) proposals.push(finding);
+  }
+  const findings = proposals.flatMap((f): RawFinding[] => {
     if (!f || typeof f !== "object") return [];
     const x = f as Record<string, unknown>;
     const line = Number(x.line);
@@ -346,7 +396,9 @@ export function cleanAnswer(raw: unknown): {
     summary:
       typeof value.summary === "string" ? value.summary.slice(0, 2000) : "",
     findings,
-    ...(findings.length !== value.findings.length ? { malformed: true } : {}),
+    ...(incomplete || findings.length !== proposals.length
+      ? { malformed: true }
+      : {}),
   };
 }
 
@@ -390,8 +442,9 @@ export async function review(
   meter?: (usage: Usage) => void,
   beforeCall?: () => void,
   checkState = false,
+  checks: CheckKind[] = [],
 ): Promise<ModelAnswer> {
-  const schema = checkState ? STATE_SCHEMA : REVIEW_SCHEMA;
+  const schema = reviewSchema(checkState, checks);
   beforeCall?.();
   if (route.kind === "Anthropic") {
     const res = await send(
@@ -464,7 +517,7 @@ export async function review(
         true,
       );
     }
-    return { ...cleanAnswer(answer), ...counts };
+    return { ...cleanAnswer(answer, checks), ...counts };
   }
 
   // OpenAI and compatible endpoints: JSON schema output, falling back to plain
@@ -542,7 +595,7 @@ export async function review(
   if (message?.refusal || body.choices?.[0]?.finish_reason === "content_filter")
     throw new ModelError("The model refused to review", 0, false);
   return {
-    ...cleanAnswer(parseLoose(message?.content ?? "")),
+    ...cleanAnswer(parseLoose(message?.content ?? ""), checks),
     ...counts,
   };
 }

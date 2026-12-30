@@ -3,6 +3,7 @@
 import { posix } from "node:path";
 import type { ChangedFile, HostClient, RepoRef } from "./hosts/types.ts";
 import { ignoreMatcher, type Batch } from "./review.ts";
+import type { ReviewCheck } from "./reviewChecks.ts";
 
 import { mask, source } from "./insights.ts";
 const sensitive =
@@ -94,7 +95,11 @@ export function evidenceReader(
   let blocked: Set<string> | undefined;
   let paths: string[] | undefined;
   const cache = new Map<string, string>();
-  return async (batch: Batch, comparisons = new Map<string, Set<string>>()) => {
+  return async (
+    batch: Batch,
+    comparisons = new Map<string, Set<string>>(),
+    checks: ReviewCheck[] = [],
+  ) => {
     const dependencies = new Map<string, string[]>();
     const excerpts: string[] = [];
     let unavailable = false;
@@ -138,9 +143,16 @@ export function evidenceReader(
         .join("\n")
         .slice(0, 1200);
     }
-    // Companion paths come from target instructions. Pull request source is
-    // data only, subject to the same exclusions and read and excerpt limits.
-    if (head?.sha && comparisons.size) {
+    let handlerLimit = 2;
+    const guards = checks.filter(
+      ({ kind, path }) =>
+        kind === "refresh" &&
+        targets.includes(path) &&
+        batch.context.get(path)?.length,
+    );
+    // Companion paths come from target instructions. Guards refer only to
+    // changed files. Both use the same exclusions and read limits at PR head.
+    if (head?.sha && (comparisons.size || guards.length)) {
       // A rename can predate the latest push. Without a complete listing,
       // a companion's old name cannot be checked against the exclusions.
       if (!blocked) {
@@ -156,17 +168,17 @@ export function evidenceReader(
             .map(({ path }) => path),
         );
       }
+      const excluded = blocked;
+      const allowed = (path: string) =>
+        source.test(path) &&
+        !sensitive.test(path) &&
+        !excluded.has(path) &&
+        !ignore(path) &&
+        !posix.isAbsolute(path) &&
+        posix.normalize(path) === path;
       for (const [other, owners] of comparisons) {
         if (excerpts.length >= 4) break;
-        if (
-          !source.test(other) ||
-          sensitive.test(other) ||
-          blocked.has(other) ||
-          ignore(other) ||
-          posix.isAbsolute(other) ||
-          posix.normalize(other) !== other
-        )
-          continue;
+        if (!allowed(other)) continue;
         const lines = await linesFor(other, head.sha);
         if (!lines[0] && lines.length <= 1) continue;
         const tokens = new Set<string>();
@@ -197,8 +209,36 @@ export function evidenceReader(
           }),
         );
       }
+      handlerLimit = excerpts.length + 2;
+      // The guard line is numbered at the PR head. Even the old side of an
+      // incremental patch may be a different revision from the target branch.
+      for (const { path, line } of guards) {
+        if (excerpts.length >= handlerLimit) break;
+        if (!allowed(path)) continue;
+        const lines = await linesFor(path, head.sha);
+        if (line > lines.length) continue;
+        for (const step of [-1, 1]) {
+          if (excerpts.length >= handlerLimit) break;
+          for (let distance = 1; distance <= 64; distance++) {
+            const i = line - 1 + step * distance;
+            if (
+              !/\b(?:fetch|request|axios(?:\.(?:get|put|post|patch))?)\s*\(/.test(
+                lines[i] ?? "",
+              )
+            )
+              continue;
+            excerpts.push(
+              JSON.stringify({
+                revision: "PR head",
+                path,
+                text: excerpt(lines, Math.max(0, i - 2)),
+              }),
+            );
+            break;
+          }
+        }
+      }
     }
-    const handlerLimit = excerpts.length + 2;
     // Reserve reads for direct dependencies across the whole batch before
     // spending the file budget on possible callers near the first file.
     const searches = targets.slice(0, 8).map((path) => {

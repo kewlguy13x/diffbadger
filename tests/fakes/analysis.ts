@@ -1,7 +1,8 @@
 // Runs the review analysis on in-memory files with a scripted model.
 import assert from "node:assert/strict";
-import { createTwoFilesPatch } from "diff";
+import { applyPatch, createTwoFilesPatch } from "diff";
 import type { ModelAnswer } from "../../src/server/models.ts";
+import type { CheckKind } from "../../src/server/reviewChecks.ts";
 import { placeFindings } from "../../src/server/review.ts";
 import { analyze } from "../../src/server/analysis.ts";
 import { evidenceReader } from "../../src/server/evidence.ts";
@@ -41,6 +42,7 @@ export async function replay(
     system: string,
     user: string,
     checkState?: boolean,
+    checks?: CheckKind[],
   ) => Promise<ModelAnswer>,
   ignorePaths: string[] = [],
   instructions = "",
@@ -50,8 +52,15 @@ export async function replay(
   const client: Pick<HostClient, "listFiles" | "readFile"> = {
     listFiles: async () => Object.keys(base),
     readFile: async (_repo, ref, path) => {
-      assert.equal(ref, "target");
       reads.push(path);
+      if (ref === "head") {
+        const file = files.find((f) => f.path === path);
+        const old = base[file?.previousPath ?? path] ?? "";
+        const content = file?.patch ? applyPatch(old, file.patch) : old;
+        assert.notEqual(content, false);
+        return { content: String(content), sha: ref };
+      }
+      assert.equal(ref, "target");
       return { content: base[path], sha: "target" };
     },
   };
@@ -104,11 +113,12 @@ export async function replay(
       "target",
       [...settings.ignorePaths, ...ignorePaths],
       new Set(files.map((f) => f.path)),
+      { sha: "head", files: async () => files },
     ),
-    ask: async (system, user, _verification, checkState) => {
+    ask: async (system, user, _verification, checkState, checks) => {
       prompts.push({ system, user });
       return ask
-        ? await ask(system, user, checkState)
+        ? await ask(system, user, checkState, checks)
         : {
             summary: "Reviewed",
             findings: [],
